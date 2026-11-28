@@ -102,6 +102,10 @@ body {
   height: 14px;
 }
 
+button, input, select, label {
+  touch-action: manipulation;
+}
+
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
@@ -112,7 +116,7 @@ select:focus-visible {
 .app {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 16px 16px 40px;
+  padding: calc(14px + env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) calc(36px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
 }
 
 /* Header */
@@ -1109,8 +1113,81 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
 
 @media (max-width: 640px) {
   .toggle-img { margin-left: 0; }
-  .quiz-card { padding: 16px; }
-  .search-input { width: 100%; }
+  .quiz-card { padding: 14px; }
+  .search-input { width: 100%; font-size: 16px; }
+  .ai-input, .ai-model-select { font-size: 16px; }
+  .ai-input { min-width: 0; }
+  .group-table { display: block; overflow-x: auto; }
+  .modal-card { max-height: 90dvh; padding: 16px; }
+  .filter-tabs { width: 100%; overflow-x: auto; }
+  .tab { white-space: nowrap; }
+}
+
+@media (max-width: 480px) {
+  .app {
+    padding: calc(10px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .topbar {
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  h1 { font-size: 1.08rem; }
+  .subtitle { font-size: 0.78rem; }
+  .topbar-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+  #btnStartUnmastered {
+    grid-column: 1 / -1;
+  }
+  .topbar-actions .btn {
+    padding: 8px 10px;
+    font-size: 0.82rem;
+  }
+  .progress-stats {
+    gap: 6px 12px;
+    font-size: 0.82rem;
+  }
+  .card-header {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  #btnMasterTop,
+  #btnMasterBottom {
+    width: 100%;
+  }
+  .q-text {
+    font-size: 1.02rem;
+    margin-bottom: 12px;
+  }
+  .option-btn {
+    padding: 10px 12px;
+    font-size: 0.92rem;
+  }
+  .ai-input-row {
+    flex-direction: column;
+  }
+  .ai-input-row .btn {
+    width: 100%;
+  }
+  .nav-arrows {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .sync-actions-grid {
+    grid-template-columns: 1fr;
+  }
+  .bank-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .bank-item-actions .btn {
+    width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
