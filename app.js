@@ -1032,7 +1032,7 @@
     }
     const encoded = encodeURIComponent(btoa(JSON.stringify(syncConfig)));
     const base = window.location.protocol.startsWith('http') ? `${window.location.origin}${window.location.pathname}` : PAGES_URL;
-    const link = `${base}#sync=${encoded}`;
+    const link = `${base}?v=${Date.now()}#sync=${encoded}`;
     try {
       await navigator.clipboard.writeText(link);
       setSyncMsg('Đã copy link cài nhanh cho iOS! Gửi link này sang iPhone và mở bằng Safari.', 'ok');
