@@ -921,7 +921,7 @@
     }, 800);
   }
 
-  async function syncOnStartup() {
+  function parseSyncHash() {
     if (window.location.hash.startsWith('#sync=')) {
       try {
         const raw = atob(decodeURIComponent(window.location.hash.slice(6)));
@@ -935,11 +935,14 @@
         // Ignore malformed hash
       }
     }
+  }
+
+  async function syncOnStartup() {
     updateSyncButtonUi();
-    if (!syncConfig || !syncConfig.gistId || !syncConfig.token) return;
+    if (!syncConfig || !syncConfig.gistId || !syncConfig.token) return false;
     try {
       const cloud = await gistFetch();
-      if (cloud && typeof cloud.updatedAt === 'number' && cloud.updatedAt > localUpdatedAt) {
+      if (cloud && (!localUpdatedAt || (typeof cloud.updatedAt === 'number' && cloud.updatedAt > localUpdatedAt))) {
         if (Array.isArray(cloud.mastered)) {
           mastered = new Set(cloud.mastered);
           saveMastered(true);
@@ -948,14 +951,17 @@
           round = cloud.round;
           saveRound(true);
         }
-        localUpdatedAt = cloud.updatedAt;
+        localUpdatedAt = cloud.updatedAt || Date.now();
         localStorage.setItem(STORAGE_UPDATED_AT, JSON.stringify(localUpdatedAt));
         render();
+        updateSyncButtonUi('Cloud: Bật');
+        return true;
       }
       updateSyncButtonUi('Cloud: Bật');
     } catch {
       updateSyncButtonUi('Cloud: Lỗi');
     }
+    return false;
   }
 
   btnSync.onclick = () => {
@@ -1063,11 +1069,16 @@
   };
 
   // Init
+  parseSyncHash();
   checkAiHealth();
-  if (!round || !Array.isArray(round.keys) || round.keys.length === 0) {
-    startNewRound(true);
-  } else {
-    render();
-  }
-  syncOnStartup();
+  (async () => {
+    const hasLocalRound = round && Array.isArray(round.keys) && round.keys.length > 0;
+    if (hasLocalRound) {
+      render();
+    }
+    const pulled = await syncOnStartup();
+    if (!round || !Array.isArray(round.keys) || round.keys.length === 0) {
+      if (!pulled) startNewRound(true);
+    }
+  })();
 })();
