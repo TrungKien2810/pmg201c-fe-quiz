@@ -930,21 +930,24 @@
           syncConfig = { gistId: parsed.gistId, token: parsed.token };
           localStorage.setItem(STORAGE_SYNC, JSON.stringify(syncConfig));
           history.replaceState(null, '', window.location.pathname + window.location.search);
+          return true;
         }
       } catch {
         // Ignore malformed hash
       }
     }
+    return false;
   }
 
-  async function syncOnStartup() {
+  async function syncOnStartup(forcePull = false) {
     updateSyncButtonUi();
     if (!syncConfig || !syncConfig.gistId || !syncConfig.token) return false;
     try {
       const cloud = await gistFetch();
-      if (cloud && (!localUpdatedAt || (typeof cloud.updatedAt === 'number' && cloud.updatedAt > localUpdatedAt))) {
+      const shouldPull = forcePull || !localUpdatedAt || (typeof cloud.updatedAt === 'number' && cloud.updatedAt > localUpdatedAt);
+      if (cloud && shouldPull) {
         if (Array.isArray(cloud.mastered)) {
-          mastered = new Set(cloud.mastered);
+          mastered = new Set(forcePull ? [...mastered, ...cloud.mastered] : cloud.mastered);
           saveMastered(true);
         }
         if (cloud.round && Array.isArray(cloud.round.keys)) {
@@ -1069,14 +1072,14 @@
   };
 
   // Init
-  parseSyncHash();
+  const fromSyncHash = parseSyncHash();
   checkAiHealth();
   (async () => {
     const hasLocalRound = round && Array.isArray(round.keys) && round.keys.length > 0;
     if (hasLocalRound) {
       render();
     }
-    const pulled = await syncOnStartup();
+    const pulled = await syncOnStartup(fromSyncHash);
     if (!round || !Array.isArray(round.keys) || round.keys.length === 0) {
       if (!pulled) startNewRound(true);
     }
