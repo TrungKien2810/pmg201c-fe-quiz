@@ -14,7 +14,12 @@
   const STORAGE_MASTERED_LOG = 'pmg201c_fe_mastered_log_v1';
   const DEFAULT_GIST_ID = 'f0a2bf56bbab1396141cd49ecdae6d87';
   const PAGES_URL = 'https://trungkien2810.github.io/pmg201c-fe-quiz/';
-  const AI_API_BASE = window.location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
+  // Page served by the bridge itself (PC or LAN link) -> same origin.
+  // Anywhere else (GitHub Pages, file://) -> the bridge running on this PC.
+  const AI_BRIDGE_PORT = '8765';
+  const AI_API_BASE = window.location.protocol.startsWith('http') && window.location.port === AI_BRIDGE_PORT
+    ? ''
+    : `http://127.0.0.1:${AI_BRIDGE_PORT}`;
   const ROUND_SIZE = 50;
 
   let mastered = new Set(loadJson(STORAGE_MASTERED, []));
