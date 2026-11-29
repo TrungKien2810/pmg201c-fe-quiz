@@ -11,7 +11,7 @@
   const STORAGE_AI_MODEL = 'pmg201c_fe_ai_model_v1';
   const STORAGE_SYNC = 'pmg201c_fe_cloud_sync_v1';
   const STORAGE_UPDATED_AT = 'pmg201c_fe_updated_at_v1';
-  const STORAGE_CLOUD_BASE = 'pmg201c_fe_cloud_base_v1';
+  const STORAGE_MASTERED_LOG = 'pmg201c_fe_mastered_log_v1';
   const DEFAULT_GIST_ID = 'f0a2bf56bbab1396141cd49ecdae6d87';
   const PAGES_URL = 'https://trungkien2810.github.io/pmg201c-fe-quiz/';
   const AI_API_BASE = window.location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
@@ -24,7 +24,8 @@
   let syncConfig = loadJson(STORAGE_SYNC, { gistId: DEFAULT_GIST_ID, token: '' });
   let localUpdatedAt = loadJson(STORAGE_UPDATED_AT, 0);
   let syncTimer = null;
-  let cloudBase = loadJson(STORAGE_CLOUD_BASE, null);
+  // key -> { v: boolean, t: ms } : last mark/un-mark per question, so un-marking syncs too
+  let masteredLog = loadJson(STORAGE_MASTERED_LOG, {});
   let syncBusy = false;
   let aiOnline = null; // null | boolean
   let aiLoading = false;
@@ -85,6 +86,7 @@
 
   function saveMastered(skipSync = false) {
     localStorage.setItem(STORAGE_MASTERED, JSON.stringify([...mastered]));
+    localStorage.setItem(STORAGE_MASTERED_LOG, JSON.stringify(masteredLog));
     if (!skipSync) {
       touchUpdatedAt();
       scheduleCloudPush();
@@ -108,21 +110,21 @@
     return a;
   }
 
-  function startNewRound(onlyUnmastered) {
+  function startNewRound(onlyUnmastered, auto = false) {
     if (syncBusy) return;
     const pool = onlyUnmastered
       ? QUESTIONS.filter(q => !mastered.has(q.key))
       : QUESTIONS;
 
     if (pool.length === 0) {
-      round = { keys: [], index: 0, answers: {} };
+      round = { keys: [], index: 0, answers: {}, startedAt: auto ? 0 : Date.now() };
       saveRound();
       render();
       return;
     }
 
     const picked = shuffle(pool).slice(0, ROUND_SIZE).map(q => q.key);
-    round = { keys: picked, index: 0, answers: {} };
+    round = { keys: picked, index: 0, answers: {}, startedAt: auto ? 0 : Date.now() };
     pendingMulti.clear();
     saveRound();
     render();
@@ -135,6 +137,7 @@
     } else {
       mastered.add(key);
     }
+    masteredLog[key] = { v: mastered.has(key), t: Date.now() };
     saveMastered();
     renderStats();
     renderCard();
@@ -688,6 +691,7 @@
   function goTo(idx) {
     if (syncBusy || !round || idx < 0 || idx >= round.keys.length) return;
     round.index = idx;
+    round.indexAt = Date.now();
     pendingMulti.clear();
     saveRound();
     renderCard();
@@ -778,6 +782,8 @@
     resetModal.classList.remove('hidden');
   };
   document.getElementById('btnConfirmReset').onclick = () => {
+    const now = Date.now();
+    mastered.forEach(key => { masteredLog[key] = { v: false, t: now }; });
     mastered.clear();
     saveMastered();
     resetModal.classList.add('hidden');
@@ -848,9 +854,12 @@
   }
 
   function updateSyncButtonUi(label = null) {
-    const configured = Boolean(syncConfig && syncConfig.gistId && syncConfig.token);
-    btnSync.classList.toggle('btn-sync-online', configured);
-    syncBtnLabel.textContent = label || (configured ? 'Cloud: Bật' : 'Cloud Sync');
+    const online = Boolean(fbUser) || hasGistToken();
+    btnSync.classList.toggle('btn-sync-online', online);
+    let text = 'Đăng nhập / Sync';
+    if (fbUser) text = 'Tài khoản: Bật';
+    else if (hasGistToken()) text = 'Cloud: Bật';
+    syncBtnLabel.textContent = label || text;
   }
 
   function readSyncInputs() {
@@ -862,19 +871,16 @@
     updateSyncButtonUi();
   }
 
-  function isSyncConfigured() {
+  function hasGistToken() {
     return Boolean(syncConfig && syncConfig.gistId && syncConfig.token);
   }
 
-  // cloudBase = the cloud `updatedAt` this device last pulled or pushed.
-  // If the cloud's updatedAt differs from it, another device has written since.
-  function setCloudBase(value) {
-    cloudBase = typeof value === 'number' ? value : 0;
-    localStorage.setItem(STORAGE_CLOUD_BASE, JSON.stringify(cloudBase));
-  }
-
-  function hasUnpushedLocal() {
-    return localUpdatedAt > (cloudBase || 0);
+  function withTimeout(promise, ms = 10000) {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Hết thời gian chờ mạng.')), ms); }),
+    ]).finally(() => clearTimeout(timer));
   }
 
   function setSyncBusy(busy) {
@@ -884,54 +890,132 @@
     if (busy) syncBtnLabel.textContent = 'Đang đồng bộ...';
   }
 
-  async function gistFetch() {
-    if (!isSyncConfigured()) {
-      throw new Error('Thiếu Gist ID hoặc GitHub Token.');
-    }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000);
-    try {
-      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
-        headers: {
-          Authorization: `Bearer ${syncConfig.token}`,
-          Accept: 'application/vnd.github+json',
-        },
-        cache: 'no-store',
-        signal: ctrl.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`GitHub API lỗi ${res.status}`);
-      }
-      const gist = await res.json();
-      const file = gist.files && (gist.files['pmg201c_fe_progress.json'] || Object.values(gist.files)[0]);
-      if (!file || !file.content) return { mastered: [], round: null, updatedAt: 0 };
-      const data = JSON.parse(file.content);
-      if (typeof data.updatedAt !== 'number') data.updatedAt = 0;
-      return data;
-    } finally {
-      clearTimeout(timer);
-    }
+  // ---------- Progress merge: "highest progress wins" ----------
+  function isValidRound(r) {
+    return Boolean(r && Array.isArray(r.keys));
   }
 
-  async function gistPush() {
-    if (!isSyncConfigured()) {
+  function answerCount(r) {
+    return r && r.answers ? Object.keys(r.answers).length : 0;
+  }
+
+  function stableStringify(v) {
+    if (Array.isArray(v)) return `[${v.map(stableStringify).join(',')}]`;
+    if (v && typeof v === 'object') {
+      return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stableStringify(v[k])}`).join(',')}}`;
+    }
+    return JSON.stringify(v === undefined ? null : v);
+  }
+
+  function normalizeProgress(p) {
+    p = p || {};
+    return {
+      mastered: [...new Set(Array.isArray(p.mastered) ? p.mastered : [])].sort(),
+      masteredLog: p.masteredLog && typeof p.masteredLog === 'object' ? p.masteredLog : {},
+      round: isValidRound(p.round) ? p.round : null,
+    };
+  }
+
+  function progressSig(p) {
+    return stableStringify(normalizeProgress(p));
+  }
+
+  function localProgress() {
+    return normalizeProgress({ mastered: [...mastered], masteredLog, round });
+  }
+
+  // Same round (same 50 questions): union of answered questions; the position
+  // follows the most recent navigation (or the furthest one for old data).
+  // Different rounds: a round the user started later wins; otherwise the one
+  // with more answered questions wins.
+  function mergeRounds(a, b) {
+    if (!isValidRound(a)) return b;
+    if (!isValidRound(b)) return a;
+    if (a.keys.join('|') === b.keys.join('|')) {
+      let index;
+      if (a.indexAt && b.indexAt) index = a.indexAt >= b.indexAt ? a.index : b.index;
+      else index = Math.max(a.index || 0, b.index || 0);
+      const merged = {
+        ...b,
+        ...a,
+        answers: { ...(b.answers || {}), ...(a.answers || {}) },
+        index: Math.min(Math.max(index || 0, 0), Math.max(a.keys.length - 1, 0)),
+      };
+      const indexAt = Math.max(a.indexAt || 0, b.indexAt || 0);
+      if (indexAt) merged.indexAt = indexAt;
+      return merged;
+    }
+    const sa = a.startedAt || 0;
+    const sb = b.startedAt || 0;
+    if (sa !== sb) return sa > sb ? a : b;
+    const ca = answerCount(a);
+    const cb = answerCount(b);
+    if (ca !== cb) return ca > cb ? a : b;
+    return (a.index || 0) >= (b.index || 0) ? a : b;
+  }
+
+  // "Đã nhớ": union of both sides, except keys whose latest recorded change is an un-mark.
+  function mergeProgress(localP, cloudP) {
+    const log = { ...cloudP.masteredLog };
+    Object.entries(localP.masteredLog).forEach(([k, e]) => {
+      if (!log[k] || (e && e.t >= log[k].t)) log[k] = e;
+    });
+    const set = new Set([...localP.mastered, ...cloudP.mastered]);
+    Object.entries(log).forEach(([k, e]) => {
+      if (!e) return;
+      if (e.v) set.add(k);
+      else set.delete(k);
+    });
+    return normalizeProgress({
+      mastered: [...set],
+      masteredLog: log,
+      round: mergeRounds(localP.round, cloudP.round),
+    });
+  }
+
+  function applyProgress(p) {
+    mastered = new Set(p.mastered);
+    masteredLog = p.masteredLog;
+    if (p.round) round = p.round;
+    pendingMulti.clear();
+    saveMastered(true);
+    saveRound(true);
+    render();
+  }
+
+  // ---------- Backend: GitHub Gist (advanced / legacy) ----------
+  async function gistFetch() {
+    if (!hasGistToken()) {
       throw new Error('Thiếu Gist ID hoặc GitHub Token.');
     }
-    if (!localUpdatedAt) touchUpdatedAt();
-    const pushedAt = localUpdatedAt;
-    const payload = {
-      mastered: [...mastered],
-      round,
-      updatedAt: pushedAt,
-    };
+    const res = await withTimeout(fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
+      headers: {
+        Authorization: `Bearer ${syncConfig.token}`,
+        Accept: 'application/vnd.github+json',
+      },
+      cache: 'no-store',
+    }));
+    if (!res.ok) {
+      throw new Error(`GitHub API lỗi ${res.status}`);
+    }
+    const gist = await res.json();
+    const file = gist.files && (gist.files['pmg201c_fe_progress.json'] || Object.values(gist.files)[0]);
+    if (!file || !file.content) return null;
+    return JSON.parse(file.content.replace(/^﻿/, ''));
+  }
+
+  async function gistPush(progress = localProgress()) {
+    if (!hasGistToken()) {
+      throw new Error('Thiếu Gist ID hoặc GitHub Token.');
+    }
     const body = JSON.stringify({
       files: {
         'pmg201c_fe_progress.json': {
-          content: JSON.stringify(payload),
+          content: JSON.stringify({ ...progress, updatedAt: Date.now() }),
         },
       },
     });
-    const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
+    const res = await withTimeout(fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
       method: 'PATCH',
       headers: {
         Authorization: `Bearer ${syncConfig.token}`,
@@ -939,51 +1023,121 @@
         'Content-Type': 'application/json',
       },
       body,
-      // Lets the request finish while the tab is being hidden/closed (64KB body limit).
       keepalive: body.length < 60000,
-    });
+    }));
     if (!res.ok) {
       throw new Error(`GitHub API lỗi ${res.status}`);
     }
-    setCloudBase(pushedAt);
   }
 
-  // Replace local state with the cloud copy. mergeMastered keeps local "đã nhớ" marks too.
-  function applyCloud(cloud, mergeMastered) {
-    if (Array.isArray(cloud.mastered)) {
-      mastered = new Set(mergeMastered ? [...mastered, ...cloud.mastered] : cloud.mastered);
-      saveMastered(true);
-    }
-    if (cloud.round && Array.isArray(cloud.round.keys)) {
-      round = cloud.round;
-      pendingMulti.clear();
-      saveRound(true);
-    }
-    localUpdatedAt = cloud.updatedAt || Date.now();
-    localStorage.setItem(STORAGE_UPDATED_AT, JSON.stringify(localUpdatedAt));
-    setCloudBase(cloud.updatedAt || 0);
-    render();
+  // ---------- Backend: Firebase account ----------
+  const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.14.1';
+  let fbAuth = null;
+  let fbDb = null;
+  let fbUser = null;
+  let fbStartupDone = false;
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = () => reject(new Error(`Không tải được ${src}`));
+      document.head.appendChild(s);
+    });
   }
 
-  // Push local changes, but never overwrite a newer write from another device:
-  // if the cloud changed since our last sync, adopt the cloud copy instead.
+  function firebaseConfigured() {
+    const cfg = window.PMG_FIREBASE_CONFIG;
+    return Boolean(cfg && cfg.apiKey && cfg.projectId);
+  }
+
+  // Resolves once the signed-in user (or none) is known, so startup sync uses the account.
+  async function initFirebase() {
+    if (!firebaseConfigured()) return;
+    try {
+      await loadScript(`${FIREBASE_SDK}/firebase-app-compat.js`);
+      await Promise.all([
+        loadScript(`${FIREBASE_SDK}/firebase-auth-compat.js`),
+        loadScript(`${FIREBASE_SDK}/firebase-firestore-compat.js`),
+      ]);
+      firebase.initializeApp(window.PMG_FIREBASE_CONFIG);
+      fbAuth = firebase.auth();
+      fbDb = firebase.firestore();
+      await withTimeout(new Promise(resolve => {
+        fbAuth.onAuthStateChanged(user => {
+          const wasUser = fbUser && fbUser.uid;
+          fbUser = user;
+          renderAccountUi();
+          resolve();
+          if (fbStartupDone && user && user.uid !== wasUser) syncFromCloud();
+          if (!user) updateSyncButtonUi();
+        });
+      }), 8000);
+    } catch (err) {
+      setAuthMsg(`Không khởi động được đăng nhập: ${err.message}`, 'err');
+    }
+  }
+
+  function progressDoc() {
+    return fbDb.collection('progress').doc(fbUser.uid);
+  }
+
+  const firebaseBackend = {
+    async read() {
+      const snap = await withTimeout(progressDoc().get());
+      if (!snap.exists) return null;
+      const data = snap.data();
+      return data && data.data ? JSON.parse(data.data) : null;
+    },
+    async write(progress) {
+      await withTimeout(progressDoc().set({
+        data: JSON.stringify(progress),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      }));
+    },
+  };
+
+  const gistBackend = {
+    read: gistFetch,
+    write: gistPush,
+  };
+
+  function activeBackend() {
+    if (fbUser && fbDb) return firebaseBackend;
+    if (hasGistToken()) return gistBackend;
+    return null;
+  }
+
+  // ---------- Sync engine ----------
+  // Read the cloud copy, merge it with this device (highest progress wins),
+  // apply the result locally and write it back if the cloud was behind.
+  async function syncCore(backend) {
+    const raw = await backend.read();
+    const local = localProgress(); // taken after the await so recent taps are included
+    const cloud = raw ? normalizeProgress(raw) : null;
+    const merged = cloud ? mergeProgress(local, cloud) : local;
+    const mergedSig = progressSig(merged);
+    const pulled = mergedSig !== progressSig(local);
+    if (pulled) applyProgress(merged);
+    if (!cloud || mergedSig !== progressSig(cloud)) {
+      await backend.write(merged);
+    }
+    return pulled;
+  }
+
   let pushInFlight = null;
   function pushSafely() {
-    if (!isSyncConfigured()) return Promise.resolve();
+    const backend = activeBackend();
+    if (!backend) return Promise.resolve();
     if (pushInFlight) return pushInFlight;
     pushInFlight = (async () => {
       try {
-        const cloud = await gistFetch();
-        if (cloudBase !== null && cloud.updatedAt !== cloudBase) {
-          applyCloud(cloud, true);
-          updateSyncButtonUi('Cloud: Đã nhận bản mới');
-        } else {
-          await gistPush();
-          updateSyncButtonUi('Cloud: Đã lưu');
-        }
+        const pulled = await syncCore(backend);
+        updateSyncButtonUi(pulled ? 'Đã gộp bản mới' : 'Đã lưu');
         setTimeout(() => updateSyncButtonUi(), 1500);
       } catch {
-        updateSyncButtonUi('Cloud: Lỗi');
+        updateSyncButtonUi('Lỗi đồng bộ');
       } finally {
         pushInFlight = null;
       }
@@ -992,7 +1146,7 @@
   }
 
   function scheduleCloudPush() {
-    if (!isSyncConfigured()) return;
+    if (!activeBackend()) return;
     clearTimeout(syncTimer);
     syncBtnLabel.textContent = 'Đang lưu...';
     syncTimer = setTimeout(() => {
@@ -1026,13 +1180,13 @@
     return false;
   }
 
-  // Pull from the cloud when it changed since our last sync, otherwise push
-  // unsent local changes. The quiz is locked while this runs so a stale screen
-  // cannot be clicked and pushed over newer progress from another device.
+  // Full sync with the quiz locked, used on startup, login and when the tab
+  // comes back, so a stale screen can't be clicked before fresh data arrives.
   let syncInFlight = null;
-  function syncFromCloud(forcePull = false) {
+  function syncFromCloud() {
     updateSyncButtonUi();
-    if (!isSyncConfigured()) return Promise.resolve(false);
+    const backend = activeBackend();
+    if (!backend) return Promise.resolve(false);
     if (syncInFlight) return syncInFlight;
     syncInFlight = (async () => {
       clearTimeout(syncTimer);
@@ -1041,28 +1195,12 @@
       let pulled = false;
       try {
         if (pushInFlight) await pushInFlight;
-        const cloud = await gistFetch();
-        let base = cloudBase;
-        if (base === null) {
-          // First run after this update: fall back to the old timestamp comparison once.
-          base = cloud.updatedAt > localUpdatedAt ? -1 : cloud.updatedAt;
-        }
-        const cloudChanged = cloud.updatedAt !== base;
-        const cloudHasData = (Array.isArray(cloud.mastered) && cloud.mastered.length > 0)
-          || (cloud.round && Array.isArray(cloud.round.keys));
-        if (cloudHasData && (forcePull || cloudChanged || !localUpdatedAt)) {
-          applyCloud(cloud, forcePull || hasUnpushedLocal());
-          pulled = true;
-        } else if (hasUnpushedLocal()) {
-          await gistPush();
-        } else {
-          setCloudBase(cloud.updatedAt);
-        }
+        pulled = await syncCore(activeBackend() || backend);
         setSyncBusy(false);
-        updateSyncButtonUi('Cloud: Bật');
+        updateSyncButtonUi();
       } catch {
         setSyncBusy(false);
-        updateSyncButtonUi('Cloud: Lỗi');
+        updateSyncButtonUi('Lỗi đồng bộ');
       } finally {
         syncInFlight = null;
       }
@@ -1070,6 +1208,106 @@
     })();
     return syncInFlight;
   }
+
+  // ---------- Account UI ----------
+  const accountLoggedOut = document.getElementById('accountLoggedOut');
+  const accountLoggedIn = document.getElementById('accountLoggedIn');
+  const accountNotConfigured = document.getElementById('accountNotConfigured');
+  const accountEmail = document.getElementById('accountEmail');
+  const authEmail = document.getElementById('authEmail');
+  const authPassword = document.getElementById('authPassword');
+  const authMsg = document.getElementById('authMsg');
+
+  function setAuthMsg(text, type = '') {
+    authMsg.textContent = text;
+    authMsg.className = `sync-status-msg show ${type}`;
+  }
+
+  function renderAccountUi() {
+    const configured = firebaseConfigured();
+    accountNotConfigured.hidden = configured;
+    accountLoggedOut.hidden = !configured || Boolean(fbUser);
+    accountLoggedIn.hidden = !fbUser;
+    if (fbUser) accountEmail.textContent = fbUser.email || fbUser.displayName || 'Tài khoản Google';
+    updateSyncButtonUi();
+  }
+
+  const AUTH_ERRORS = {
+    'auth/invalid-email': 'Email không hợp lệ.',
+    'auth/missing-password': 'Hãy nhập mật khẩu.',
+    'auth/weak-password': 'Mật khẩu phải có ít nhất 6 ký tự.',
+    'auth/email-already-in-use': 'Email này đã được đăng ký. Hãy bấm Đăng nhập.',
+    'auth/invalid-credential': 'Sai email hoặc mật khẩu.',
+    'auth/invalid-login-credentials': 'Sai email hoặc mật khẩu.',
+    'auth/wrong-password': 'Sai email hoặc mật khẩu.',
+    'auth/user-not-found': 'Chưa có tài khoản với email này. Hãy bấm Đăng ký.',
+    'auth/too-many-requests': 'Thử sai quá nhiều lần. Đợi vài phút rồi thử lại.',
+    'auth/network-request-failed': 'Lỗi mạng. Kiểm tra kết nối rồi thử lại.',
+    'auth/popup-closed-by-user': 'Bạn đã đóng cửa sổ đăng nhập Google.',
+    'auth/popup-blocked': 'Trình duyệt chặn cửa sổ đăng nhập. Hãy dùng email/mật khẩu.',
+    'auth/operation-not-allowed': 'Cách đăng nhập này chưa được bật trong Firebase.',
+    'auth/unauthorized-domain': 'Tên miền này chưa được thêm vào Firebase (Authorized domains).',
+  };
+
+  function authErrorText(err) {
+    return AUTH_ERRORS[err && err.code] || (err && err.message) || 'Lỗi không xác định.';
+  }
+
+  async function runAuth(action, pendingText) {
+    if (!fbAuth) {
+      setAuthMsg('Đăng nhập chưa sẵn sàng. Tải lại trang rồi thử lại.', 'err');
+      return;
+    }
+    setAuthMsg(pendingText);
+    try {
+      await action();
+      authPassword.value = '';
+      setAuthMsg('Đã đăng nhập. Đang gộp tiến độ của máy này với tài khoản...', 'ok');
+      await syncFromCloud();
+      setAuthMsg(`Đã đồng bộ: ${mastered.size} / ${DATA.total} câu đã nhớ, lượt hiện tại ${answerCount(round)} / ${round ? round.keys.length : 0} câu đã làm.`, 'ok');
+    } catch (err) {
+      setAuthMsg(authErrorText(err), 'err');
+    }
+  }
+
+  document.getElementById('btnLogin').onclick = () => runAuth(
+    () => fbAuth.signInWithEmailAndPassword(authEmail.value.trim(), authPassword.value),
+    'Đang đăng nhập...',
+  );
+  document.getElementById('btnRegister').onclick = () => runAuth(
+    () => fbAuth.createUserWithEmailAndPassword(authEmail.value.trim(), authPassword.value),
+    'Đang tạo tài khoản...',
+  );
+  document.getElementById('btnGoogleLogin').onclick = () => runAuth(
+    () => fbAuth.signInWithPopup(new firebase.auth.GoogleAuthProvider()),
+    'Đang mở đăng nhập Google...',
+  );
+  document.getElementById('btnForgot').onclick = async () => {
+    const email = authEmail.value.trim();
+    if (!fbAuth || !email) {
+      setAuthMsg('Nhập email trước rồi bấm Quên mật khẩu.', 'err');
+      return;
+    }
+    try {
+      await fbAuth.sendPasswordResetEmail(email);
+      setAuthMsg('Đã gửi email đặt lại mật khẩu. Kiểm tra hộp thư (cả mục Spam).', 'ok');
+    } catch (err) {
+      setAuthMsg(authErrorText(err), 'err');
+    }
+  };
+  document.getElementById('btnSyncNow').onclick = async () => {
+    setAuthMsg('Đang đồng bộ...');
+    const before = progressSig(localProgress());
+    await syncFromCloud();
+    const changed = before !== progressSig(localProgress());
+    setAuthMsg(changed ? 'Đã nhận và gộp tiến độ mới từ tài khoản.' : 'Tiến độ đã khớp với tài khoản.', 'ok');
+  };
+  document.getElementById('btnLogout').onclick = async () => {
+    flushCloudPush();
+    if (pushInFlight) await pushInFlight;
+    await fbAuth.signOut();
+    setAuthMsg('Đã đăng xuất. Tiến độ vẫn giữ trên máy này.', 'ok');
+  };
 
   btnSync.onclick = () => {
     syncGistIdInput.value = (syncConfig && syncConfig.gistId) || DEFAULT_GIST_ID;
@@ -1080,10 +1318,10 @@
 
   document.getElementById('btnCloudPush').onclick = async () => {
     readSyncInputs();
-    setSyncMsg('Đang đẩy tiến độ lên Cloud...');
+    setSyncMsg('Đang ghi đè tiến độ máy này lên Gist...');
     try {
       await gistPush();
-      setSyncMsg(`Đã đẩy ${mastered.size} / ${DATA.total} câu lên Cloud thành công.`, 'ok');
+      setSyncMsg(`Đã đẩy ${mastered.size} / ${DATA.total} câu lên Gist thành công.`, 'ok');
     } catch (err) {
       setSyncMsg(`Lỗi: ${err.message}`, 'err');
     }
@@ -1091,18 +1329,12 @@
 
   document.getElementById('btnCloudPull').onclick = async () => {
     readSyncInputs();
-    setSyncMsg('Đang tải tiến độ từ Cloud...');
+    setSyncMsg('Đang tải tiến độ từ Gist...');
     try {
       const cloud = await gistFetch();
-      mastered = new Set(Array.isArray(cloud.mastered) ? cloud.mastered : []);
-      if (cloud.round && Array.isArray(cloud.round.keys)) round = cloud.round;
-      localUpdatedAt = cloud.updatedAt || Date.now();
-      setCloudBase(cloud.updatedAt || 0);
-      saveMastered(true);
-      saveRound(true);
-      localStorage.setItem(STORAGE_UPDATED_AT, JSON.stringify(localUpdatedAt));
-      render();
-      setSyncMsg(`Đã tải ${mastered.size} / ${DATA.total} câu từ Cloud về máy.`, 'ok');
+      if (!cloud) throw new Error('Gist chưa có dữ liệu.');
+      applyProgress(normalizeProgress(cloud));
+      setSyncMsg(`Đã tải ${mastered.size} / ${DATA.total} câu từ Gist về máy.`, 'ok');
     } catch (err) {
       setSyncMsg(`Lỗi: ${err.message}`, 'err');
     }
@@ -1110,20 +1342,10 @@
 
   document.getElementById('btnCloudMerge').onclick = async () => {
     readSyncInputs();
-    setSyncMsg('Đang gộp tiến độ 2 bên...');
+    setSyncMsg('Đang gộp tiến độ 2 bên (lấy tiến độ cao nhất)...');
     try {
-      const cloud = await gistFetch();
-      const cloudMastered = Array.isArray(cloud.mastered) ? cloud.mastered : [];
-      mastered = new Set([...mastered, ...cloudMastered]);
-      if ((!round || !round.keys || round.keys.length === 0) && cloud.round && Array.isArray(cloud.round.keys)) {
-        round = cloud.round;
-      }
-      touchUpdatedAt();
-      saveMastered(true);
-      saveRound(true);
-      await gistPush();
-      render();
-      setSyncMsg(`Đã gộp và lưu ${mastered.size} / ${DATA.total} câu lên Cloud.`, 'ok');
+      await syncCore(gistBackend);
+      setSyncMsg(`Đã gộp và lưu ${mastered.size} / ${DATA.total} câu lên Gist.`, 'ok');
     } catch (err) {
       setSyncMsg(`Lỗi: ${err.message}`, 'err');
     }
@@ -1147,7 +1369,7 @@
   };
 
   document.getElementById('btnExportJson').onclick = () => {
-    const blob = new Blob([JSON.stringify({ mastered: [...mastered], round, updatedAt: Date.now() }, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ ...localProgress(), updatedAt: Date.now() }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'pmg201c_fe_progress.json';
@@ -1162,6 +1384,7 @@
       const data = JSON.parse(await file.text());
       if (Array.isArray(data.mastered)) {
         mastered = new Set(data.mastered);
+        if (data.masteredLog && typeof data.masteredLog === 'object') masteredLog = data.masteredLog;
         saveMastered();
       }
       if (data.round && Array.isArray(data.round.keys)) {
@@ -1177,16 +1400,19 @@
   };
 
   // Init
-  const fromSyncHash = parseSyncHash();
+  parseSyncHash();
   checkAiHealth();
+  renderAccountUi();
   (async () => {
     const hasLocalRound = round && Array.isArray(round.keys) && round.keys.length > 0;
     if (hasLocalRound) {
       render();
     }
-    const pulled = await syncFromCloud(fromSyncHash);
+    await initFirebase();
+    await syncFromCloud();
+    fbStartupDone = true;
     if (!round || !Array.isArray(round.keys) || round.keys.length === 0) {
-      if (!pulled) startNewRound(true);
+      startNewRound(true, true);
     }
   })();
 
@@ -1198,11 +1424,11 @@
       lastHiddenAt = Date.now();
       flushCloudPush();
     } else if (Date.now() - lastHiddenAt > 1500) {
-      syncFromCloud(false);
+      syncFromCloud();
     }
   });
   window.addEventListener('pagehide', flushCloudPush);
   window.addEventListener('pageshow', e => {
-    if (e.persisted) syncFromCloud(false);
+    if (e.persisted) syncFromCloud();
   });
 })();

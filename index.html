@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>PMG201c FE - Ôn tập 50 câu</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
   <div class="app">
@@ -29,9 +29,9 @@
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>Kho 220 câu</span>
           </button>
-          <button id="btnSync" class="btn btn-ghost" title="Đồng bộ tiến độ lên Cloud (GitHub Gist) giữa PC và iPhone">
+          <button id="btnSync" class="btn btn-ghost" title="Đăng nhập để lưu tiến độ theo tài khoản, dùng chung trên mọi máy">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
-            <span id="syncBtnLabel">Cloud Sync</span>
+            <span id="syncBtnLabel">Đăng nhập / Sync</span>
           </button>
           <button id="btnReset" class="btn btn-danger-outline" title="Xóa toàn bộ tiến độ đã nhớ rõ">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
@@ -93,13 +93,44 @@
     <div class="modal-backdrop" data-close="syncModal"></div>
     <div class="modal-card modal-md">
       <div class="modal-header">
-        <h2>Đồng bộ tiến độ Cloud (PC &lt;-&gt; iOS)</h2>
+        <h2>Tài khoản &amp; đồng bộ tiến độ</h2>
         <button class="btn-icon" data-close="syncModal" aria-label="Đóng">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
       <div class="sync-body">
-        <p class="subtitle">Lưu tiến độ vào GitHub Gist riêng tư của bạn để tự động đồng bộ giữa PC và iPhone. Token chỉ lưu trong trình duyệt máy bạn.</p>
+        <section class="account-box" aria-label="Tài khoản">
+          <p id="accountNotConfigured" class="subtitle" hidden>Đăng nhập theo tài khoản chưa được bật (thiếu cấu hình Firebase trong <code>firebase-config.js</code>).</p>
+          <div id="accountLoggedOut" hidden>
+            <p class="subtitle">Đăng nhập để lưu tiến độ theo tài khoản và dùng chung trên mọi máy. Lần đầu đăng nhập, tiến độ đang có trên máy sẽ được gộp vào tài khoản (lấy tiến độ cao nhất).</p>
+            <div class="sync-field">
+              <label for="authEmail">Email</label>
+              <input type="email" id="authEmail" class="ai-input" autocomplete="email" inputmode="email" placeholder="ban@gmail.com">
+            </div>
+            <div class="sync-field">
+              <label for="authPassword">Mật khẩu (ít nhất 6 ký tự)</label>
+              <input type="password" id="authPassword" class="ai-input" autocomplete="current-password">
+            </div>
+            <div class="sync-actions-grid">
+              <button id="btnLogin" class="btn btn-primary">Đăng nhập</button>
+              <button id="btnRegister" class="btn btn-secondary">Đăng ký</button>
+              <button id="btnGoogleLogin" class="btn btn-ghost">Đăng nhập bằng Google</button>
+              <button id="btnForgot" class="btn btn-ghost">Quên mật khẩu</button>
+            </div>
+          </div>
+          <div id="accountLoggedIn" hidden>
+            <p>Đang đăng nhập: <strong id="accountEmail"></strong></p>
+            <p class="subtitle">Tiến độ tự lưu theo tài khoản. Khi mở trên máy khác, app tự gộp và lấy tiến độ cao nhất.</p>
+            <div class="sync-actions-grid">
+              <button id="btnSyncNow" class="btn btn-primary">Đồng bộ ngay</button>
+              <button id="btnLogout" class="btn btn-ghost">Đăng xuất</button>
+            </div>
+          </div>
+          <div id="authMsg" class="sync-status-msg"></div>
+        </section>
+        <hr class="ai-hr">
+        <details class="gist-advanced">
+          <summary>Nâng cao: đồng bộ bằng GitHub Gist (cần token)</summary>
         <div class="sync-field">
           <label for="syncGistId">GitHub Gist ID</label>
           <input type="text" id="syncGistId" class="ai-input" placeholder="f0a2bf56bbab1396141cd49ecdae6d87">
@@ -110,11 +141,12 @@
         </div>
         <div id="syncStatusMsg" class="sync-status-msg"></div>
         <div class="sync-actions-grid">
-          <button id="btnCloudPush" class="btn btn-primary">Đẩy lên Cloud (Push)</button>
-          <button id="btnCloudMerge" class="btn btn-secondary">Gộp 2 bên (Merge)</button>
-          <button id="btnCloudPull" class="btn btn-ghost">Kéo từ Cloud (Pull)</button>
+          <button id="btnCloudPush" class="btn btn-primary">Ghi đè lên Gist (Push)</button>
+          <button id="btnCloudMerge" class="btn btn-secondary">Gộp 2 bên (lấy cao nhất)</button>
+          <button id="btnCloudPull" class="btn btn-ghost">Ghi đè từ Gist (Pull)</button>
           <button id="btnCopyIosLink" class="btn btn-ghost">Copy link cài nhanh iOS</button>
         </div>
+        </details>
         <hr class="ai-hr">
         <div class="sync-backup-row">
           <span class="subtitle">Sao lưu thủ công ra file:</span>
@@ -164,6 +196,7 @@
   </div>
 
   <script src="questions.js?v=4"></script>
-  <script src="app.js?v=5"></script>
+  <script src="firebase-config.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

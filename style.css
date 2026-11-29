@@ -1205,3 +1205,18 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
   opacity: 0.55;
   transition: opacity 0.2s ease;
 }
+
+/* Account & advanced Gist section */
+.account-box { display: flex; flex-direction: column; gap: 10px; }
+.account-box p { margin: 0; }
+#accountLoggedOut:not([hidden]),
+#accountLoggedIn:not([hidden]) { display: flex; flex-direction: column; gap: 10px; }
+.gist-advanced > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.92rem;
+  padding: 4px 0;
+}
+.gist-advanced[open] > summary { margin-bottom: 10px; }
+.gist-advanced .sync-field + .sync-field { margin-top: 10px; }
+.gist-advanced .sync-actions-grid { margin-top: 10px; }
