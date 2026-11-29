@@ -11,6 +11,7 @@
   const STORAGE_AI_MODEL = 'pmg201c_fe_ai_model_v1';
   const STORAGE_SYNC = 'pmg201c_fe_cloud_sync_v1';
   const STORAGE_UPDATED_AT = 'pmg201c_fe_updated_at_v1';
+  const STORAGE_CLOUD_BASE = 'pmg201c_fe_cloud_base_v1';
   const DEFAULT_GIST_ID = 'f0a2bf56bbab1396141cd49ecdae6d87';
   const PAGES_URL = 'https://trungkien2810.github.io/pmg201c-fe-quiz/';
   const AI_API_BASE = window.location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
@@ -23,6 +24,8 @@
   let syncConfig = loadJson(STORAGE_SYNC, { gistId: DEFAULT_GIST_ID, token: '' });
   let localUpdatedAt = loadJson(STORAGE_UPDATED_AT, 0);
   let syncTimer = null;
+  let cloudBase = loadJson(STORAGE_CLOUD_BASE, null);
+  let syncBusy = false;
   let aiOnline = null; // null | boolean
   let aiLoading = false;
   let aiAnswers = {}; // { [key]: { ok: boolean, text: string } }
@@ -106,6 +109,7 @@
   }
 
   function startNewRound(onlyUnmastered) {
+    if (syncBusy) return;
     const pool = onlyUnmastered
       ? QUESTIONS.filter(q => !mastered.has(q.key))
       : QUESTIONS;
@@ -125,6 +129,7 @@
   }
 
   function toggleMastered(key) {
+    if (syncBusy) return;
     if (mastered.has(key)) {
       mastered.delete(key);
     } else {
@@ -140,6 +145,7 @@
   }
 
   function submitAnswer(q, selectedArr) {
+    if (syncBusy) return;
     const sortedSel = [...selectedArr].sort();
     const sortedAns = [...q.ans].sort();
     const isCorrect =
@@ -680,7 +686,7 @@
   }
 
   function goTo(idx) {
-    if (!round || idx < 0 || idx >= round.keys.length) return;
+    if (syncBusy || !round || idx < 0 || idx >= round.keys.length) return;
     round.index = idx;
     pendingMulti.clear();
     saveRound();
@@ -856,36 +862,75 @@
     updateSyncButtonUi();
   }
 
+  function isSyncConfigured() {
+    return Boolean(syncConfig && syncConfig.gistId && syncConfig.token);
+  }
+
+  // cloudBase = the cloud `updatedAt` this device last pulled or pushed.
+  // If the cloud's updatedAt differs from it, another device has written since.
+  function setCloudBase(value) {
+    cloudBase = typeof value === 'number' ? value : 0;
+    localStorage.setItem(STORAGE_CLOUD_BASE, JSON.stringify(cloudBase));
+  }
+
+  function hasUnpushedLocal() {
+    return localUpdatedAt > (cloudBase || 0);
+  }
+
+  function setSyncBusy(busy) {
+    syncBusy = busy;
+    mainContent.classList.toggle('is-syncing', busy);
+    navigatorSection.classList.toggle('is-syncing', busy);
+    if (busy) syncBtnLabel.textContent = 'Đang đồng bộ...';
+  }
+
   async function gistFetch() {
-    if (!syncConfig || !syncConfig.gistId || !syncConfig.token) {
+    if (!isSyncConfigured()) {
       throw new Error('Thiếu Gist ID hoặc GitHub Token.');
     }
-    const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
-      headers: {
-        Authorization: `Bearer ${syncConfig.token}`,
-        Accept: 'application/vnd.github+json',
-      },
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      throw new Error(`GitHub API lỗi ${res.status}`);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    try {
+      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
+        headers: {
+          Authorization: `Bearer ${syncConfig.token}`,
+          Accept: 'application/vnd.github+json',
+        },
+        cache: 'no-store',
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`GitHub API lỗi ${res.status}`);
+      }
+      const gist = await res.json();
+      const file = gist.files && (gist.files['pmg201c_fe_progress.json'] || Object.values(gist.files)[0]);
+      if (!file || !file.content) return { mastered: [], round: null, updatedAt: 0 };
+      const data = JSON.parse(file.content);
+      if (typeof data.updatedAt !== 'number') data.updatedAt = 0;
+      return data;
+    } finally {
+      clearTimeout(timer);
     }
-    const gist = await res.json();
-    const file = gist.files && (gist.files['pmg201c_fe_progress.json'] || Object.values(gist.files)[0]);
-    if (!file || !file.content) return { mastered: [], round: null, updatedAt: 0 };
-    return JSON.parse(file.content);
   }
 
   async function gistPush() {
-    if (!syncConfig || !syncConfig.gistId || !syncConfig.token) {
+    if (!isSyncConfigured()) {
       throw new Error('Thiếu Gist ID hoặc GitHub Token.');
     }
     if (!localUpdatedAt) touchUpdatedAt();
+    const pushedAt = localUpdatedAt;
     const payload = {
       mastered: [...mastered],
       round,
-      updatedAt: localUpdatedAt,
+      updatedAt: pushedAt,
     };
+    const body = JSON.stringify({
+      files: {
+        'pmg201c_fe_progress.json': {
+          content: JSON.stringify(payload),
+        },
+      },
+    });
     const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(syncConfig.gistId)}`, {
       method: 'PATCH',
       headers: {
@@ -893,32 +938,74 @@
         Accept: 'application/vnd.github+json',
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        files: {
-          'pmg201c_fe_progress.json': {
-            content: JSON.stringify(payload),
-          },
-        },
-      }),
+      body,
+      // Lets the request finish while the tab is being hidden/closed (64KB body limit).
+      keepalive: body.length < 60000,
     });
     if (!res.ok) {
       throw new Error(`GitHub API lỗi ${res.status}`);
     }
+    setCloudBase(pushedAt);
   }
 
-  function scheduleCloudPush() {
-    if (!syncConfig || !syncConfig.gistId || !syncConfig.token) return;
-    clearTimeout(syncTimer);
-    syncBtnLabel.textContent = 'Đang lưu...';
-    syncTimer = setTimeout(async () => {
+  // Replace local state with the cloud copy. mergeMastered keeps local "đã nhớ" marks too.
+  function applyCloud(cloud, mergeMastered) {
+    if (Array.isArray(cloud.mastered)) {
+      mastered = new Set(mergeMastered ? [...mastered, ...cloud.mastered] : cloud.mastered);
+      saveMastered(true);
+    }
+    if (cloud.round && Array.isArray(cloud.round.keys)) {
+      round = cloud.round;
+      pendingMulti.clear();
+      saveRound(true);
+    }
+    localUpdatedAt = cloud.updatedAt || Date.now();
+    localStorage.setItem(STORAGE_UPDATED_AT, JSON.stringify(localUpdatedAt));
+    setCloudBase(cloud.updatedAt || 0);
+    render();
+  }
+
+  // Push local changes, but never overwrite a newer write from another device:
+  // if the cloud changed since our last sync, adopt the cloud copy instead.
+  let pushInFlight = null;
+  function pushSafely() {
+    if (!isSyncConfigured()) return Promise.resolve();
+    if (pushInFlight) return pushInFlight;
+    pushInFlight = (async () => {
       try {
-        await gistPush();
-        updateSyncButtonUi('Cloud: Đã lưu');
+        const cloud = await gistFetch();
+        if (cloudBase !== null && cloud.updatedAt !== cloudBase) {
+          applyCloud(cloud, true);
+          updateSyncButtonUi('Cloud: Đã nhận bản mới');
+        } else {
+          await gistPush();
+          updateSyncButtonUi('Cloud: Đã lưu');
+        }
         setTimeout(() => updateSyncButtonUi(), 1500);
       } catch {
         updateSyncButtonUi('Cloud: Lỗi');
+      } finally {
+        pushInFlight = null;
       }
+    })();
+    return pushInFlight;
+  }
+
+  function scheduleCloudPush() {
+    if (!isSyncConfigured()) return;
+    clearTimeout(syncTimer);
+    syncBtnLabel.textContent = 'Đang lưu...';
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      pushSafely();
     }, 800);
+  }
+
+  function flushCloudPush() {
+    if (!syncTimer) return;
+    clearTimeout(syncTimer);
+    syncTimer = null;
+    pushSafely();
   }
 
   function parseSyncHash() {
@@ -939,32 +1026,49 @@
     return false;
   }
 
-  async function syncOnStartup(forcePull = false) {
+  // Pull from the cloud when it changed since our last sync, otherwise push
+  // unsent local changes. The quiz is locked while this runs so a stale screen
+  // cannot be clicked and pushed over newer progress from another device.
+  let syncInFlight = null;
+  function syncFromCloud(forcePull = false) {
     updateSyncButtonUi();
-    if (!syncConfig || !syncConfig.gistId || !syncConfig.token) return false;
-    try {
-      const cloud = await gistFetch();
-      const shouldPull = forcePull || !localUpdatedAt || (typeof cloud.updatedAt === 'number' && cloud.updatedAt > localUpdatedAt);
-      if (cloud && shouldPull) {
-        if (Array.isArray(cloud.mastered)) {
-          mastered = new Set(forcePull ? [...mastered, ...cloud.mastered] : cloud.mastered);
-          saveMastered(true);
+    if (!isSyncConfigured()) return Promise.resolve(false);
+    if (syncInFlight) return syncInFlight;
+    syncInFlight = (async () => {
+      clearTimeout(syncTimer);
+      syncTimer = null;
+      setSyncBusy(true);
+      let pulled = false;
+      try {
+        if (pushInFlight) await pushInFlight;
+        const cloud = await gistFetch();
+        let base = cloudBase;
+        if (base === null) {
+          // First run after this update: fall back to the old timestamp comparison once.
+          base = cloud.updatedAt > localUpdatedAt ? -1 : cloud.updatedAt;
         }
-        if (cloud.round && Array.isArray(cloud.round.keys)) {
-          round = cloud.round;
-          saveRound(true);
+        const cloudChanged = cloud.updatedAt !== base;
+        const cloudHasData = (Array.isArray(cloud.mastered) && cloud.mastered.length > 0)
+          || (cloud.round && Array.isArray(cloud.round.keys));
+        if (cloudHasData && (forcePull || cloudChanged || !localUpdatedAt)) {
+          applyCloud(cloud, forcePull || hasUnpushedLocal());
+          pulled = true;
+        } else if (hasUnpushedLocal()) {
+          await gistPush();
+        } else {
+          setCloudBase(cloud.updatedAt);
         }
-        localUpdatedAt = cloud.updatedAt || Date.now();
-        localStorage.setItem(STORAGE_UPDATED_AT, JSON.stringify(localUpdatedAt));
-        render();
+        setSyncBusy(false);
         updateSyncButtonUi('Cloud: Bật');
-        return true;
+      } catch {
+        setSyncBusy(false);
+        updateSyncButtonUi('Cloud: Lỗi');
+      } finally {
+        syncInFlight = null;
       }
-      updateSyncButtonUi('Cloud: Bật');
-    } catch {
-      updateSyncButtonUi('Cloud: Lỗi');
-    }
-    return false;
+      return pulled;
+    })();
+    return syncInFlight;
   }
 
   btnSync.onclick = () => {
@@ -993,6 +1097,7 @@
       mastered = new Set(Array.isArray(cloud.mastered) ? cloud.mastered : []);
       if (cloud.round && Array.isArray(cloud.round.keys)) round = cloud.round;
       localUpdatedAt = cloud.updatedAt || Date.now();
+      setCloudBase(cloud.updatedAt || 0);
       saveMastered(true);
       saveRound(true);
       localStorage.setItem(STORAGE_UPDATED_AT, JSON.stringify(localUpdatedAt));
@@ -1079,9 +1184,25 @@
     if (hasLocalRound) {
       render();
     }
-    const pulled = await syncOnStartup(fromSyncHash);
+    const pulled = await syncFromCloud(fromSyncHash);
     if (!round || !Array.isArray(round.keys) || round.keys.length === 0) {
       if (!pulled) startNewRound(true);
     }
   })();
+
+  // Safari restores old tabs without re-running startup code, so re-sync whenever
+  // the app returns to the foreground, and flush pending saves when leaving.
+  let lastHiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      lastHiddenAt = Date.now();
+      flushCloudPush();
+    } else if (Date.now() - lastHiddenAt > 1500) {
+      syncFromCloud(false);
+    }
+  });
+  window.addEventListener('pagehide', flushCloudPush);
+  window.addEventListener('pageshow', e => {
+    if (e.persisted) syncFromCloud(false);
+  });
 })();
