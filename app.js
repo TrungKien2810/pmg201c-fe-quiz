@@ -12,6 +12,7 @@
   const STORAGE_SYNC = 'pmg201c_fe_cloud_sync_v1';
   const STORAGE_UPDATED_AT = 'pmg201c_fe_updated_at_v1';
   const STORAGE_MASTERED_LOG = 'pmg201c_fe_mastered_log_v1';
+  const STORAGE_HARD = 'pmg201c_fe_hard_v1';
   const DEFAULT_GIST_ID = 'f0a2bf56bbab1396141cd49ecdae6d87';
   const PAGES_URL = 'https://trungkien2810.github.io/pmg201c-fe-quiz/';
   // Page served by the bridge itself (PC or LAN link) -> same origin.
@@ -31,6 +32,9 @@
   let syncTimer = null;
   // key -> { v: boolean, t: ms } : last mark/un-mark per question, so un-marking syncs too
   let masteredLog = loadJson(STORAGE_MASTERED_LOG, {});
+  // key -> { v: boolean (flagged "câu khó"), note: string, t: ms } ; latest t wins on sync
+  let hard = loadJson(STORAGE_HARD, {});
+  let noteTimer = null;
   let syncBusy = false;
   let aiOnline = null; // null | boolean
   let aiLoading = false;
@@ -51,6 +55,8 @@
   const statRound = document.getElementById('statRound');
   const statScore = document.getElementById('statScore');
   const progressBarFill = document.getElementById('progressBarFill');
+  const statHard = document.getElementById('statHard');
+  const hardCountTop = document.getElementById('hardCountTop');
   const toggleImg = document.getElementById('toggleImg');
 
   // Modals
@@ -72,6 +78,9 @@
     bolt: '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
     refresh: '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
     sun: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>',
+    flag: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>',
+    flagFilled: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:currentColor" d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>',
+    note: '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
     moon: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
   };
 
@@ -106,6 +115,70 @@
     }
   }
 
+  function saveHard(skipSync = false) {
+    localStorage.setItem(STORAGE_HARD, JSON.stringify(hard));
+    if (!skipSync) {
+      touchUpdatedAt();
+      scheduleCloudPush();
+    }
+  }
+
+  function isHard(key) {
+    return Boolean(hard[key] && hard[key].v);
+  }
+
+  function noteOf(key) {
+    return (hard[key] && hard[key].note) || '';
+  }
+
+  function hardCount() {
+    return QUESTIONS.filter(q => isHard(q.key)).length;
+  }
+
+  function toggleHard(key) {
+    if (syncBusy) return;
+    const cur = hard[key] || { v: false, note: '' };
+    hard[key] = { v: !cur.v, note: cur.note || '', t: Date.now() };
+    saveHard();
+    renderStats();
+    renderCard();
+    renderGrid();
+    if (!bankModal.classList.contains('hidden')) renderBank();
+  }
+
+  // Writing the first note on a question flags it as "câu khó" automatically.
+  function setNote(key, text) {
+    const cur = hard[key] || { v: false, note: '' };
+    const hadNote = Boolean(cur.note && cur.note.trim());
+    const v = cur.v || (!hadNote && Boolean(text.trim()));
+    hard[key] = { v, note: text, t: Date.now() };
+    localStorage.setItem(STORAGE_HARD, JSON.stringify(hard));
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => {
+      noteTimer = null;
+      saveHard();
+    }, 600);
+    if (v !== cur.v) {
+      renderStats();
+      renderGrid();
+      updateHardButtons(key);
+    }
+  }
+
+  function updateHardButtons(key) {
+    const on = isHard(key);
+    const btn = document.getElementById('btnHard');
+    if (btn) {
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.innerHTML = on ? `${ICONS.flagFilled}<span>Câu khó (Bấm để bỏ)</span>` : `${ICONS.flag}<span>Đánh dấu câu khó</span>`;
+    }
+    const badge = document.getElementById('hardBadge');
+    if (badge) badge.hidden = !on;
+    const box = document.querySelector('.note-box');
+    if (box) box.classList.toggle('is-hard', on);
+  }
+
   function shuffle(arr) {
     const a = [...arr];
     for (let i = a.length - 1; i > 0; i--) {
@@ -115,11 +188,16 @@
     return a;
   }
 
-  function startNewRound(onlyUnmastered, auto = false) {
+  // mode: 'unmastered' | 'all' | 'hard'
+  function startNewRound(mode, auto = false) {
     if (syncBusy) return;
-    const pool = onlyUnmastered
-      ? QUESTIONS.filter(q => !mastered.has(q.key))
-      : QUESTIONS;
+    let pool = QUESTIONS;
+    if (mode === 'unmastered') pool = QUESTIONS.filter(q => !mastered.has(q.key));
+    else if (mode === 'hard') pool = QUESTIONS.filter(q => isHard(q.key));
+    if (mode === 'hard' && pool.length === 0) {
+      flashHardEmpty();
+      return;
+    }
 
     if (pool.length === 0) {
       round = { keys: [], index: 0, answers: {}, startedAt: auto ? 0 : Date.now() };
@@ -181,6 +259,9 @@
     statPercent.textContent = `(${pct}%)`;
     statRemaining.textContent = `${total - mCount}`;
     progressBarFill.style.width = `${pct}%`;
+    const hc = hardCount();
+    statHard.textContent = `${hc}`;
+    hardCountTop.textContent = `${hc}`;
 
     if (round && round.keys.length > 0) {
       const answeredVals = Object.values(round.answers);
@@ -223,8 +304,8 @@
         </div>
       `;
       const b1 = document.getElementById('emptyStartUnmastered');
-      if (b1) b1.onclick = () => startNewRound(true);
-      document.getElementById('emptyStartAll').onclick = () => startNewRound(false);
+      if (b1) b1.onclick = () => startNewRound('unmastered');
+      document.getElementById('emptyStartAll').onclick = () => startNewRound('all');
       return;
     }
 
@@ -234,6 +315,7 @@
     const ansRecord = round.answers[key];
     const isMastered = mastered.has(key);
     const isMulti = q.ans.length > 1;
+    const isHardQ = isHard(key);
 
     const optsKeys = Object.keys(q.opts).sort();
     const optsHtml = optsKeys.map(letter => {
@@ -309,6 +391,7 @@
             <span class="badge ${isMastered ? 'badge-mastered' : 'badge-unmastered'}">
               ${isMastered ? `${ICONS.starFilled} Đã nhớ rõ` : 'Chưa nhớ rõ'}
             </span>
+            <span id="hardBadge" class="badge badge-hard" ${isHardQ ? '' : 'hidden'}>${ICONS.flagFilled} Câu khó</span>
           </div>
           <button id="btnMasterTop" class="btn btn-master ${isMastered ? 'active' : ''}">
             ${isMastered ? `${ICONS.starFilled}<span>Đã nhớ rõ (Bấm để bỏ)</span>` : `${ICONS.star}<span>Đánh dấu đã nhớ rõ</span>`}
@@ -331,6 +414,16 @@
         ` : ''}
 
         ${explanationHtml}
+
+        <section class="note-box ${isHardQ ? 'is-hard' : ''}" aria-label="Ghi chú câu khó">
+          <div class="note-header">
+            <label class="note-title" for="noteInput">${ICONS.note}<span>Ghi chú của tôi</span></label>
+            <button id="btnHard" class="btn btn-hard ${isHardQ ? 'active' : ''}" aria-pressed="${isHardQ}">
+              ${isHardQ ? `${ICONS.flagFilled}<span>Câu khó (Bấm để bỏ)</span>` : `${ICONS.flag}<span>Đánh dấu câu khó</span>`}
+            </button>
+          </div>
+          <textarea id="noteInput" class="note-input" rows="2" placeholder="Bẫy ở đâu, từ khóa nào, vì sao hay chọn nhầm... (tự lưu, tự đánh dấu câu khó)">${escapeHtml(noteOf(key))}</textarea>
+        </section>
 
         <div class="ai-box">
           <div class="ai-header">
@@ -385,6 +478,13 @@
     document.getElementById('btnMasterBottom').onclick = () => toggleMastered(key);
     document.getElementById('btnPrev').onclick = () => goTo(round.index - 1);
     document.getElementById('btnNext').onclick = () => goTo(round.index + 1);
+    document.getElementById('btnHard').onclick = () => toggleHard(key);
+    const noteInput = document.getElementById('noteInput');
+    autoGrow(noteInput);
+    noteInput.oninput = () => {
+      autoGrow(noteInput);
+      setNote(key, noteInput.value);
+    };
 
     document.querySelectorAll('.option-btn').forEach(btn => {
       btn.onclick = () => {
@@ -453,6 +553,11 @@
         renderCard();
       };
     }
+  }
+
+  function autoGrow(el) {
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 2}px`;
   }
 
   function formatMathExpr(expr) {
@@ -716,6 +821,7 @@
       if (idx === round.index) cls += ' current';
       if (ans) cls += ans.isCorrect ? ' correct' : ' wrong';
       if (mastered.has(key)) cls += ' mastered';
+      if (isHard(key)) cls += ' hard';
       return `<button class="${cls}" data-idx="${idx}" title="Câu ${idx + 1} (PDF #${Q_BY_KEY[key].num})">${idx + 1}</button>`;
     }).join('');
 
@@ -730,13 +836,15 @@
     document.getElementById('countAll').textContent = DATA.total;
     document.getElementById('countMastered').textContent = mCount;
     document.getElementById('countUnmastered').textContent = DATA.total - mCount;
+    document.getElementById('countHard').textContent = hardCount();
 
     const filtered = QUESTIONS.filter(q => {
       const isM = mastered.has(q.key);
       if (bankFilter === 'mastered' && !isM) return false;
       if (bankFilter === 'unmastered' && isM) return false;
+      if (bankFilter === 'hard' && !isHard(q.key)) return false;
       if (qStr) {
-        const hay = `${q.num} ${q.exam} ${q.q}`.toLowerCase();
+        const hay = `${q.num} ${q.exam} ${q.q} ${noteOf(q.key)}`.toLowerCase();
         if (!hay.includes(qStr)) return false;
       }
       return true;
@@ -744,13 +852,19 @@
 
     bankList.innerHTML = filtered.map(q => {
       const isM = mastered.has(q.key);
+      const isH = isHard(q.key);
+      const note = noteOf(q.key).trim();
       return `
-        <div class="bank-item">
+        <div class="bank-item ${isH ? 'is-hard' : ''}">
           <div class="bank-item-main">
             <div class="bank-item-meta">PDF #${q.num} • ${escapeHtml(q.exam)} (câu ${q.origNum}) • Đáp án: <strong>${q.ans.join(', ')}</strong></div>
             <div>${escapeHtml(q.q)}</div>
+            ${note ? `<div class="bank-note">${ICONS.note}<span>${escapeHtml(note)}</span></div>` : ''}
           </div>
           <div class="bank-item-actions">
+            <button class="btn btn-hard ${isH ? 'active' : ''}" data-hard-key="${q.key}" aria-pressed="${isH}" title="${isH ? 'Bỏ đánh dấu câu khó' : 'Đánh dấu câu khó'}">
+              ${isH ? `${ICONS.flagFilled}<span>Câu khó</span>` : `${ICONS.flag}<span>Khó?</span>`}
+            </button>
             <button class="btn btn-master ${isM ? 'active' : ''}" data-toggle-key="${q.key}">
               ${isM ? `${ICONS.starFilled}<span>Đã nhớ</span>` : `${ICONS.star}<span>Chưa nhớ</span>`}
             </button>
@@ -762,6 +876,9 @@
     bankList.querySelectorAll('[data-toggle-key]').forEach(btn => {
       btn.onclick = () => toggleMastered(btn.dataset.toggleKey);
     });
+    bankList.querySelectorAll('[data-hard-key]').forEach(btn => {
+      btn.onclick = () => toggleHard(btn.dataset.hardKey);
+    });
   }
 
   function render() {
@@ -771,8 +888,15 @@
   }
 
   // Topbar events
-  document.getElementById('btnStartUnmastered').onclick = () => startNewRound(true);
-  document.getElementById('btnStartAll').onclick = () => startNewRound(false);
+  document.getElementById('btnStartUnmastered').onclick = () => startNewRound('unmastered');
+  document.getElementById('btnStartAll').onclick = () => startNewRound('all');
+  document.getElementById('btnStartHard').onclick = () => startNewRound('hard');
+
+  function flashHardEmpty() {
+    const label = document.querySelector('#btnStartHard .hard-label');
+    label.textContent = 'Chưa có câu khó nào';
+    setTimeout(() => { label.textContent = 'Ôn câu khó'; }, 1800);
+  }
 
   toggleImg.checked = showImg;
   toggleImg.onchange = () => {
@@ -918,7 +1042,18 @@
       mastered: [...new Set(Array.isArray(p.mastered) ? p.mastered : [])].sort(),
       masteredLog: p.masteredLog && typeof p.masteredLog === 'object' ? p.masteredLog : {},
       round: isValidRound(p.round) ? p.round : null,
+      hard: normalizeHard(p.hard),
     };
+  }
+
+  function normalizeHard(h) {
+    const out = {};
+    if (!h || typeof h !== 'object') return out;
+    Object.entries(h).forEach(([k, e]) => {
+      if (!e || typeof e !== 'object') return;
+      out[k] = { v: Boolean(e.v), note: String(e.note || ''), t: Number(e.t) || 0 };
+    });
+    return out;
   }
 
   function progressSig(p) {
@@ -926,7 +1061,7 @@
   }
 
   function localProgress() {
-    return normalizeProgress({ mastered: [...mastered], masteredLog, round });
+    return normalizeProgress({ mastered: [...mastered], masteredLog, round, hard });
   }
 
   // Same round (same 50 questions): union of answered questions; the position
@@ -975,17 +1110,37 @@
       mastered: [...set],
       masteredLog: log,
       round: mergeRounds(localP.round, cloudP.round),
+      hard: mergeHard(localP.hard, cloudP.hard),
     });
+  }
+
+  // Per question, the most recent flag/note edit wins.
+  function mergeHard(a, b) {
+    const out = { ...(b || {}) };
+    Object.entries(a || {}).forEach(([k, e]) => {
+      if (!out[k] || e.t >= out[k].t) out[k] = e;
+    });
+    return out;
   }
 
   function applyProgress(p) {
     mastered = new Set(p.mastered);
     masteredLog = p.masteredLog;
     if (p.round) round = p.round;
+    hard = p.hard || {};
     pendingMulti.clear();
     saveMastered(true);
     saveRound(true);
-    render();
+    saveHard(true);
+    const active = document.activeElement;
+    if (active && active.id === 'noteInput') {
+      // Don't rebuild the card under the cursor while a note is being typed.
+      renderStats();
+      renderGrid();
+    } else {
+      render();
+    }
+    if (!bankModal.classList.contains('hidden')) renderBank();
   }
 
   // ---------- Backend: GitHub Gist (advanced / legacy) ----------
@@ -1161,6 +1316,11 @@
   }
 
   function flushCloudPush() {
+    if (noteTimer) {
+      clearTimeout(noteTimer);
+      noteTimer = null;
+      saveHard();
+    }
     if (!syncTimer) return;
     clearTimeout(syncTimer);
     syncTimer = null;
@@ -1396,6 +1556,10 @@
         round = data.round;
         saveRound();
       }
+      if (data.hard && typeof data.hard === 'object') {
+        hard = mergeHard(normalizeHard(data.hard), hard);
+        saveHard();
+      }
       render();
       setSyncMsg(`Đã nhập ${mastered.size} / ${DATA.total} câu từ file JSON.`, 'ok');
     } catch {
@@ -1417,7 +1581,7 @@
     await syncFromCloud();
     fbStartupDone = true;
     if (!round || !Array.isArray(round.keys) || round.keys.length === 0) {
-      startNewRound(true, true);
+      startNewRound('unmastered', true);
     }
   })();
 

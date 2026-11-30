@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>PMG201c FE - Ôn tập 50 câu</title>
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div class="app">
@@ -24,6 +24,10 @@
           <button id="btnStartAll" class="btn btn-secondary" title="Trộn ngẫu nhiên 50 câu từ toàn bộ 220 câu">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1"/><circle cx="15.5" cy="8.5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="8.5" cy="15.5" r="1"/><circle cx="15.5" cy="15.5" r="1"/></svg>
             <span>Trộn 50 câu (Tất cả)</span>
+          </button>
+          <button id="btnStartHard" class="btn btn-hard-outline" title="Trộn ngẫu nhiên tối đa 50 câu từ các câu bạn đánh dấu khó">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+            <span class="hard-label">Ôn câu khó</span> <span class="num">(<span id="hardCountTop">0</span>)</span>
           </button>
           <button id="btnBank" class="btn btn-ghost" title="Xem toàn bộ 220 câu và trạng thái đã nhớ">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -51,6 +55,10 @@
           <div class="stat-pill stat-remaining">
             <span>Còn chưa nhớ:</span>
             <strong id="statRemaining" class="num">220</strong>
+          </div>
+          <div class="stat-pill stat-hard">
+            <span>Câu khó:</span>
+            <strong id="statHard" class="num">0</strong>
           </div>
           <div class="stat-pill stat-round">
             <span>Lượt hiện tại:</span>
@@ -82,6 +90,7 @@
           <span><i class="dot dot-correct"></i>Đúng</span>
           <span><i class="dot dot-wrong"></i>Sai</span>
           <span><i class="dot dot-mastered"></i>Đã nhớ</span>
+          <span><i class="dot dot-hard"></i>Câu khó</span>
         </div>
         <div id="questionGrid" class="question-grid"></div>
       </aside>
@@ -188,8 +197,9 @@
           <button class="tab active" data-filter="all">Tất cả (<span id="countAll" class="num">220</span>)</button>
           <button class="tab" data-filter="unmastered">Chưa nhớ (<span id="countUnmastered" class="num">220</span>)</button>
           <button class="tab" data-filter="mastered">Đã nhớ (<span id="countMastered" class="num">0</span>)</button>
+          <button class="tab" data-filter="hard">Câu khó (<span id="countHard" class="num">0</span>)</button>
         </div>
-        <input type="search" id="bankSearch" class="search-input" placeholder="Tìm theo nội dung câu hỏi hoặc số câu PDF...">
+        <input type="search" id="bankSearch" class="search-input" placeholder="Tìm theo nội dung câu hỏi, ghi chú hoặc số câu PDF...">
       </div>
       <div id="bankList" class="bank-list"></div>
     </div>
@@ -197,6 +207,6 @@
 
   <script src="questions.js?v=4"></script>
   <script src="firebase-config.js?v=7"></script>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

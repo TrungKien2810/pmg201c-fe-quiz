@@ -228,6 +228,28 @@ html:not([data-theme="dark"]) .btn-master.active {
 }
 .btn-master.active:hover:not(:disabled) { opacity: 0.92; }
 
+/* "Câu khó" flag: red family, distinct from the amber "đã nhớ" star */
+.btn-hard {
+  background: var(--card-subtle);
+  color: var(--red);
+  border: 1.5px solid var(--red-border);
+}
+.btn-hard:hover:not(:disabled) { background: var(--red-soft); }
+.btn-hard.active {
+  background: var(--red);
+  color: #ffffff;
+  border-color: var(--red);
+}
+html[data-theme="dark"] .btn-hard.active { color: #131416; }
+.btn-hard.active:hover:not(:disabled) { opacity: 0.92; }
+
+.btn-hard-outline {
+  background: var(--card);
+  color: var(--red);
+  border-color: var(--red-border);
+}
+.btn-hard-outline:hover:not(:disabled) { background: var(--red-soft); }
+
 .btn-icon {
   display: inline-flex;
   align-items: center;
@@ -266,6 +288,7 @@ html:not([data-theme="dark"]) .btn-master.active {
 
 .stat-mastered strong { color: var(--green); }
 .stat-remaining strong { color: var(--amber); }
+.stat-hard strong { color: var(--red); }
 .score-inline { color: var(--muted); font-size: 0.83rem; }
 
 .toggle-img {
@@ -356,6 +379,73 @@ html:not([data-theme="dark"]) .btn-master.active {
   background: var(--green-soft);
   color: var(--green-text);
 }
+
+.badge-hard {
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+.badge-hard[hidden] { display: none; }
+
+.note-box {
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border);
+  background: var(--card-subtle);
+  transition: border-color var(--dur-med) ease, background-color var(--dur-med) ease;
+}
+.note-box.is-hard {
+  border: 1px solid var(--red-border);
+  background: var(--red-soft);
+}
+.note-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.note-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--text-strong);
+}
+.note-input {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.note-input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.bank-item.is-hard { border-left: 3px solid var(--red); }
+.bank-note {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--red-soft);
+  color: var(--red-text);
+  font-size: 0.84rem;
+  white-space: pre-wrap;
+}
+.bank-note .ico { flex-shrink: 0; margin-top: 2px; }
 
 .badge-unmastered {
   background: var(--amber-soft);
@@ -846,6 +936,7 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
 .dot-correct { background: var(--green); }
 .dot-wrong { background: var(--red); }
 .dot-mastered { background: var(--amber); border-radius: 50%; }
+.dot-hard { background: var(--red); border-radius: 1px; clip-path: polygon(0 0, 100% 0, 0 100%); }
 
 .question-grid {
   display: grid;
@@ -892,6 +983,17 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
   height: 6px;
   border-radius: 50%;
   background: var(--amber);
+}
+
+.grid-btn.hard::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 9px;
+  height: 9px;
+  background: var(--red);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 
 /* Empty state */
@@ -1154,6 +1256,7 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
     gap: 8px;
     margin-bottom: 12px;
   }
+  #btnHard,
   #btnMasterTop,
   #btnMasterBottom {
     width: 100%;
