@@ -26,7 +26,14 @@
   let mastered = new Set(loadJson(STORAGE_MASTERED, []));
   let showImg = loadJson(STORAGE_SHOW_IMG, true);
   let theme = loadJson(STORAGE_THEME, 'dark');
-  let aiModel = loadJson(STORAGE_AI_MODEL, 'Gemini 3.8 Flash (Low)');
+  const AI_MODELS = [
+    ['Gemini 4 Hydrogen (Low)', 'Hydrogen Low (Nhanh)'],
+    ['Gemini 4 Hydrogen (Medium)', 'Hydrogen Medium'],
+    ['Gemini 4 Hydrogen (High)', 'Hydrogen High (Sâu)'],
+    ['Gemini 4 Hydrogen (XHigh)', 'Hydrogen XHigh (Sâu nhất)'],
+  ];
+  let aiModel = loadJson(STORAGE_AI_MODEL, AI_MODELS[0][0]);
+  if (!AI_MODELS.some(([v]) => v === aiModel)) aiModel = AI_MODELS[0][0];
   let syncConfig = loadJson(STORAGE_SYNC, { gistId: DEFAULT_GIST_ID, token: '' });
   let localUpdatedAt = loadJson(STORAGE_UPDATED_AT, 0);
   let syncTimer = null;
@@ -435,9 +442,7 @@
               </span>
             </div>
             <select id="aiModelSelect" class="ai-model-select" title="Chọn model AGY">
-              <option value="Gemini 3.8 Flash (Low)" ${aiModel === 'Gemini 3.8 Flash (Low)' ? 'selected' : ''}>Flash (Nhanh)</option>
-              <option value="Gemini 3.8 Flash (Medium)" ${aiModel === 'Gemini 3.8 Flash (Medium)' ? 'selected' : ''}>Flash (Medium)</option>
-              <option value="Gemini 4 Hydrogen (Medium)" ${aiModel === 'Gemini 4 Hydrogen (Medium)' ? 'selected' : ''}>Hydrogen (Sâu hơn)</option>
+              ${AI_MODELS.map(([v, label]) => `<option value="${v}" ${aiModel === v ? 'selected' : ''}>${label}</option>`).join('')}
             </select>
           </div>
           <div class="ai-presets">
