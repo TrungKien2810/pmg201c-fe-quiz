@@ -29,6 +29,14 @@
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
             <span class="hard-label">Ôn câu khó</span> <span class="num">(<span id="hardCountTop">0</span>)</span>
           </button>
+          <button id="btnStartFull" class="btn btn-secondary" title="Làm toàn bộ 220 câu trong một lượt, thứ tự xáo trộn">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span>Ôn toàn bộ 220 câu</span>
+          </button>
+          <button id="btnStartWrong" class="btn btn-wrong-outline" title="Làm lại mọi câu bạn đang làm sai (làm đúng thì câu tự ra khỏi danh sách)">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            <span class="wrong-label">Làm lại câu sai</span> <span class="num">(<span id="wrongCountTop">0</span>)</span>
+          </button>
           <button id="btnBank" class="btn btn-ghost" title="Xem toàn bộ 220 câu và trạng thái đã nhớ">
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>Kho 220 câu</span>
@@ -60,6 +68,10 @@
             <span>Câu khó:</span>
             <strong id="statHard" class="num">0</strong>
           </div>
+          <div class="stat-pill stat-wrong">
+            <span>Đang sai:</span>
+            <strong id="statWrong" class="num">0</strong>
+          </div>
           <div class="stat-pill stat-round">
             <span>Lượt hiện tại:</span>
             <strong id="statRound" class="num">0 / 50</strong>
@@ -84,6 +96,7 @@
       <aside id="navigatorSection" class="navigator-section" aria-label="Điều hướng câu hỏi">
         <div class="nav-header">
           <span>Danh sách câu (<span id="navCount" class="num">0</span>)</span>
+          <button id="btnNavResult" class="btn btn-ghost btn-sm" title="Xem điểm và danh sách câu sai của lượt này">Kết quả lượt</button>
         </div>
         <div class="nav-legend">
           <span><i class="dot dot-current"></i>Đang xem</span>
@@ -198,6 +211,7 @@
           <button class="tab" data-filter="unmastered">Chưa nhớ (<span id="countUnmastered" class="num">220</span>)</button>
           <button class="tab" data-filter="mastered">Đã nhớ (<span id="countMastered" class="num">0</span>)</button>
           <button class="tab" data-filter="hard">Câu khó (<span id="countHard" class="num">0</span>)</button>
+          <button class="tab" data-filter="wrong">Đang sai (<span id="countWrong" class="num">0</span>)</button>
         </div>
         <input type="search" id="bankSearch" class="search-input" placeholder="Tìm theo nội dung câu hỏi, ghi chú hoặc số câu PDF...">
       </div>

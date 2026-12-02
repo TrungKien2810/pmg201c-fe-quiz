@@ -13,6 +13,7 @@
   const STORAGE_UPDATED_AT = 'pmg201c_fe_updated_at_v1';
   const STORAGE_MASTERED_LOG = 'pmg201c_fe_mastered_log_v1';
   const STORAGE_HARD = 'pmg201c_fe_hard_v1';
+  const STORAGE_WRONG = 'pmg201c_fe_wrong_v1';
   const DEFAULT_GIST_ID = 'f0a2bf56bbab1396141cd49ecdae6d87';
   const PAGES_URL = 'https://trungkien2810.github.io/pmg201c-fe-quiz/';
   const ROUND_SIZE = 50;
@@ -35,6 +36,8 @@
   let masteredLog = loadJson(STORAGE_MASTERED_LOG, {});
   // key -> { v: boolean (flagged "câu khó"), note: string, t: ms } ; latest t wins on sync
   let hard = loadJson(STORAGE_HARD, {});
+  // key -> { v: boolean (latest answer was wrong), n: times answered wrong, t: ms } ; latest t wins on sync
+  let wrong = loadJson(STORAGE_WRONG, {});
   let noteTimer = null;
   let syncBusy = false;
   let aiLoading = false;
@@ -57,6 +60,8 @@
   const progressBarFill = document.getElementById('progressBarFill');
   const statHard = document.getElementById('statHard');
   const hardCountTop = document.getElementById('hardCountTop');
+  const statWrong = document.getElementById('statWrong');
+  const wrongCountTop = document.getElementById('wrongCountTop');
   const toggleImg = document.getElementById('toggleImg');
 
   // Modals
@@ -121,6 +126,22 @@
       touchUpdatedAt();
       scheduleCloudPush();
     }
+  }
+
+  function saveWrong(skipSync = false) {
+    localStorage.setItem(STORAGE_WRONG, JSON.stringify(wrong));
+    if (!skipSync) {
+      touchUpdatedAt();
+      scheduleCloudPush();
+    }
+  }
+
+  function isWrong(key) {
+    return Boolean(wrong[key] && wrong[key].v);
+  }
+
+  function wrongKeys() {
+    return QUESTIONS.filter(q => isWrong(q.key)).map(q => q.key);
   }
 
   function isHard(key) {
@@ -188,14 +209,26 @@
     return a;
   }
 
-  // mode: 'unmastered' | 'all' | 'hard'
-  function startNewRound(mode, auto = false) {
+  const MODE_LABEL = {
+    unmastered: 'Chưa nhớ', all: 'Trộn 50 câu', hard: 'Câu khó',
+    full: 'Toàn bộ 220 câu', wrong: 'Làm lại câu sai',
+  };
+
+  // mode: 'unmastered' | 'all' | 'hard' | 'full' (all 220) | 'wrong' (every question currently wrong)
+  // keysOverride: redo an explicit list (the wrong answers of the round just finished)
+  function startNewRound(mode, auto = false, keysOverride = null) {
     if (syncBusy) return;
     let pool = QUESTIONS;
-    if (mode === 'unmastered') pool = QUESTIONS.filter(q => !mastered.has(q.key));
+    if (keysOverride) pool = keysOverride.map(k => Q_BY_KEY[k]).filter(Boolean);
+    else if (mode === 'unmastered') pool = QUESTIONS.filter(q => !mastered.has(q.key));
     else if (mode === 'hard') pool = QUESTIONS.filter(q => isHard(q.key));
+    else if (mode === 'wrong') pool = QUESTIONS.filter(q => isWrong(q.key));
     if (mode === 'hard' && pool.length === 0) {
       flashHardEmpty();
+      return;
+    }
+    if (mode === 'wrong' && pool.length === 0) {
+      flashWrongEmpty();
       return;
     }
 
@@ -206,8 +239,15 @@
       return;
     }
 
-    const picked = shuffle(pool).slice(0, ROUND_SIZE).map(q => q.key);
-    round = { keys: picked, index: 0, answers: {}, startedAt: auto ? 0 : Date.now() };
+    const limit = mode === 'full' || mode === 'wrong' ? pool.length : ROUND_SIZE;
+    const picked = shuffle(pool).slice(0, limit).map(q => q.key);
+    // Keep an unfinished round (one level) so the learner can come back to it after a detour.
+    const done = round && round.answers ? Object.keys(round.answers).length : 0;
+    const parent = !auto && round && round.keys.length && done > 0 && done < round.keys.length
+      ? { keys: round.keys, index: round.index, answers: round.answers, startedAt: round.startedAt, mode: round.mode }
+      : (round && round.parent) || null;
+    round = { keys: picked, index: 0, answers: {}, startedAt: auto ? 0 : Date.now(), mode };
+    if (parent) round.parent = parent;
     pendingMulti.clear();
     saveRound();
     render();
@@ -243,6 +283,10 @@
       selected: sortedSel,
       isCorrect,
     };
+    // Wrong list: a wrong answer puts the question in, a right answer (in any round) takes it out.
+    const prevWrong = wrong[q.key] || { v: false, n: 0 };
+    wrong[q.key] = { v: !isCorrect, n: (prevWrong.n || 0) + (isCorrect ? 0 : 1), t: Date.now() };
+    saveWrong(true);
     pendingMulti.clear();
     saveRound();
     renderStats();
@@ -262,6 +306,9 @@
     const hc = hardCount();
     statHard.textContent = `${hc}`;
     hardCountTop.textContent = `${hc}`;
+    const wc = wrongKeys().length;
+    statWrong.textContent = `${wc}`;
+    wrongCountTop.textContent = `${wc}`;
 
     if (round && round.keys.length > 0) {
       const answeredVals = Object.values(round.answers);
@@ -310,6 +357,10 @@
     }
 
     navigatorSection.style.display = 'block';
+    if (round.showResult) {
+      renderRoundResult();
+      return;
+    }
     const key = round.keys[round.index];
     const q = Q_BY_KEY[key];
     const ansRecord = round.answers[key];
@@ -451,7 +502,9 @@
         <div class="card-footer">
           <div class="nav-arrows">
             <button id="btnPrev" class="btn btn-ghost" ${round.index === 0 ? 'disabled' : ''}>Câu trước</button>
-            <button id="btnNext" class="btn btn-primary" ${round.index >= round.keys.length - 1 ? 'disabled' : ''}>Câu tiếp theo</button>
+            ${round.index >= round.keys.length - 1
+              ? '<button id="btnFinish" class="btn btn-primary">Xem kết quả lượt</button>'
+              : '<button id="btnNext" class="btn btn-primary">Câu tiếp theo</button>'}
           </div>
           <button id="btnMasterBottom" class="btn btn-master ${isMastered ? 'active' : ''}">
             ${isMastered ? `${ICONS.starFilled}<span>Đã nhớ rõ</span>` : `${ICONS.star}<span>Đánh dấu đã nhớ rõ</span>`}
@@ -464,7 +517,10 @@
     document.getElementById('btnMasterTop').onclick = () => toggleMastered(key);
     document.getElementById('btnMasterBottom').onclick = () => toggleMastered(key);
     document.getElementById('btnPrev').onclick = () => goTo(round.index - 1);
-    document.getElementById('btnNext').onclick = () => goTo(round.index + 1);
+    const btnNext = document.getElementById('btnNext');
+    if (btnNext) btnNext.onclick = () => goTo(round.index + 1);
+    const btnFinish = document.getElementById('btnFinish');
+    if (btnFinish) btnFinish.onclick = () => showRoundResult(true);
     document.getElementById('btnHard').onclick = () => toggleHard(key);
     const noteInput = document.getElementById('noteInput');
     autoGrow(noteInput);
@@ -733,10 +789,86 @@
     }
   }
 
+  function showRoundResult(on) {
+    if (syncBusy || !round) return;
+    round.showResult = on;
+    saveRound();
+    renderCard();
+    renderGrid();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderRoundResult() {
+    const answered = round.keys.filter(k => round.answers[k]);
+    const missing = round.keys.length - answered.length;
+    const bad = answered.filter(k => !round.answers[k].isCorrect);
+    const ok = answered.length - bad.length;
+    const badNow = bad.filter(isWrong); // wrong here and not yet answered right in a later round
+    const pct = answered.length ? Math.round((ok / answered.length) * 100) : 0;
+    const allWrong = wrongKeys();
+    const firstMissing = round.keys.findIndex(k => !round.answers[k]);
+    const label = MODE_LABEL[round.mode] ? ` · ${MODE_LABEL[round.mode]}` : '';
+    const rows = bad.map(k => {
+      const q = Q_BY_KEY[k];
+      const idx = round.keys.indexOf(k);
+      return `
+        <li>
+          <button class="result-item" data-goto="${idx}">
+            <span class="result-num">Câu ${idx + 1} · PDF #${q.num}${isWrong(k) ? '' : ' · <span class="fixed">đã làm lại đúng</span>'}</span>
+            <span class="result-q">${escapeHtml(q.q)}</span>
+            <span class="result-ans">Bạn chọn <b class="bad">${round.answers[k].selected.join(', ') || '–'}</b> · Đáp án <b class="ok">${q.ans.join(', ')}</b></span>
+          </button>
+        </li>`;
+    }).join('');
+    mainContent.innerHTML = `
+      <article class="quiz-card result-card">
+        <h2>Kết quả lượt${label}</h2>
+        <div class="result-stats">
+          <div><strong class="num">${ok} / ${answered.length}</strong><span>câu đúng (${pct}%)</span></div>
+          <div class="${bad.length ? 'is-bad' : ''}"><strong class="num">${bad.length}</strong><span>câu sai lượt này</span></div>
+          <div class="${allWrong.length ? 'is-bad' : ''}"><strong class="num">${allWrong.length}</strong><span>câu đang sai (mọi lượt)</span></div>
+        </div>
+        ${missing ? `<p class="result-missing">Còn <b>${missing}</b> câu chưa làm trong lượt này. <button id="btnGoMissing" class="btn btn-ghost btn-sm">Làm tiếp câu chưa làm</button></p>` : ''}
+        ${round.parent ? `<p class="result-missing">Lượt trước của bạn (${escapeHtml(MODE_LABEL[round.parent.mode] || 'lượt ôn')}) còn <b>${round.parent.keys.length - Object.keys(round.parent.answers || {}).length}</b> câu chưa làm. <button id="btnBackParent" class="btn btn-secondary btn-sm">Quay lại lượt đó</button></p>` : ''}
+        <div class="empty-actions result-actions">
+          ${badNow.length ? `<button id="btnRedoRound" class="btn btn-primary">Làm lại ${badNow.length} câu sai của lượt này</button>` : ''}
+          ${allWrong.length > badNow.length ? `<button id="btnRedoAll" class="btn btn-secondary">Làm lại tất cả ${allWrong.length} câu đang sai</button>` : ''}
+          <button id="btnResNewRound" class="btn ${badNow.length || allWrong.length ? 'btn-ghost' : 'btn-primary'}">Lượt mới 50 câu (Chưa nhớ)</button>
+          <button id="btnReview" class="btn btn-ghost">Xem lại từng câu</button>
+        </div>
+        ${bad.length
+          ? `<h3 class="result-h">Các câu sai (bấm để xem lại giải thích)</h3><ol class="result-list">${rows}</ol>`
+          : `<p class="subtitle">${answered.length ? 'Không sai câu nào trong lượt này.' : 'Bạn chưa làm câu nào trong lượt này.'}</p>`}
+      </article>
+    `;
+    const goMissing = document.getElementById('btnGoMissing');
+    if (goMissing) goMissing.onclick = () => goTo(firstMissing);
+    const redoRound = document.getElementById('btnRedoRound');
+    if (redoRound) redoRound.onclick = () => startNewRound('wrong', false, badNow);
+    const redoAll = document.getElementById('btnRedoAll');
+    if (redoAll) redoAll.onclick = () => startNewRound('wrong');
+    document.getElementById('btnResNewRound').onclick = () => startNewRound('unmastered');
+    document.getElementById('btnReview').onclick = () => goTo(0);
+    const backParent = document.getElementById('btnBackParent');
+    if (backParent) backParent.onclick = () => {
+      if (syncBusy) return;
+      const p = round.parent;
+      const firstOpen = p.keys.findIndex(k => !(p.answers || {})[k]);
+      round = { ...p, index: firstOpen >= 0 ? firstOpen : p.index, indexAt: Date.now(), answers: p.answers || {} };
+      pendingMulti.clear();
+      saveRound();
+      render();
+    };
+    mainContent.querySelectorAll('[data-goto]').forEach(b => {
+      b.onclick = () => goTo(Number(b.dataset.goto));
+    });
+  }
+
   function goTo(idx) {
     if (syncBusy || !round || idx < 0 || idx >= round.keys.length) return;
     round.index = idx;
     round.indexAt = Date.now();
+    round.showResult = false;
     pendingMulti.clear();
     saveRound();
     renderCard();
@@ -753,7 +885,7 @@
     questionGrid.innerHTML = round.keys.map((key, idx) => {
       const ans = round.answers[key];
       let cls = 'grid-btn';
-      if (idx === round.index) cls += ' current';
+      if (idx === round.index && !round.showResult) cls += ' current';
       if (ans) cls += ans.isCorrect ? ' correct' : ' wrong';
       if (mastered.has(key)) cls += ' mastered';
       if (isHard(key)) cls += ' hard';
@@ -772,12 +904,14 @@
     document.getElementById('countMastered').textContent = mCount;
     document.getElementById('countUnmastered').textContent = DATA.total - mCount;
     document.getElementById('countHard').textContent = hardCount();
+    document.getElementById('countWrong').textContent = wrongKeys().length;
 
     const filtered = QUESTIONS.filter(q => {
       const isM = mastered.has(q.key);
       if (bankFilter === 'mastered' && !isM) return false;
       if (bankFilter === 'unmastered' && isM) return false;
       if (bankFilter === 'hard' && !isHard(q.key)) return false;
+      if (bankFilter === 'wrong' && !isWrong(q.key)) return false;
       if (qStr) {
         const hay = `${q.num} ${q.exam} ${q.q} ${noteOf(q.key)}`.toLowerCase();
         if (!hay.includes(qStr)) return false;
@@ -792,7 +926,7 @@
       return `
         <div class="bank-item ${isH ? 'is-hard' : ''}">
           <div class="bank-item-main">
-            <div class="bank-item-meta">PDF #${q.num} • ${escapeHtml(q.exam)} (câu ${q.origNum}) • Đáp án: <strong>${q.ans.join(', ')}</strong></div>
+            <div class="bank-item-meta">PDF #${q.num} • ${escapeHtml(q.exam)} (câu ${q.origNum}) • Đáp án: <strong>${q.ans.join(', ')}</strong>${isWrong(q.key) ? ` • <span class="bank-wrong">Đang sai (sai ${wrong[q.key].n} lần)</span>` : ''}</div>
             <div>${escapeHtml(q.q)}</div>
             ${note ? `<div class="bank-note">${ICONS.note}<span>${escapeHtml(note)}</span></div>` : ''}
           </div>
@@ -826,6 +960,15 @@
   document.getElementById('btnStartUnmastered').onclick = () => startNewRound('unmastered');
   document.getElementById('btnStartAll').onclick = () => startNewRound('all');
   document.getElementById('btnStartHard').onclick = () => startNewRound('hard');
+  document.getElementById('btnStartFull').onclick = () => startNewRound('full');
+  document.getElementById('btnNavResult').onclick = () => showRoundResult(true);
+  document.getElementById('btnStartWrong').onclick = () => startNewRound('wrong');
+
+  function flashWrongEmpty() {
+    const label = document.querySelector('#btnStartWrong .wrong-label');
+    label.textContent = 'Chưa có câu sai nào';
+    setTimeout(() => { label.textContent = 'Làm lại câu sai'; }, 1800);
+  }
 
   function flashHardEmpty() {
     const label = document.querySelector('#btnStartHard .hard-label');
@@ -978,7 +1121,18 @@
       masteredLog: p.masteredLog && typeof p.masteredLog === 'object' ? p.masteredLog : {},
       round: isValidRound(p.round) ? p.round : null,
       hard: normalizeHard(p.hard),
+      wrong: normalizeWrong(p.wrong),
     };
+  }
+
+  function normalizeWrong(w) {
+    const out = {};
+    if (!w || typeof w !== 'object') return out;
+    Object.entries(w).forEach(([k, e]) => {
+      if (!e || typeof e !== 'object') return;
+      out[k] = { v: Boolean(e.v), n: Number(e.n) || 0, t: Number(e.t) || 0 };
+    });
+    return out;
   }
 
   function normalizeHard(h) {
@@ -996,7 +1150,7 @@
   }
 
   function localProgress() {
-    return normalizeProgress({ mastered: [...mastered], masteredLog, round, hard });
+    return normalizeProgress({ mastered: [...mastered], masteredLog, round, hard, wrong });
   }
 
   // Same round (same 50 questions): union of answered questions; the position
@@ -1046,6 +1200,7 @@
       masteredLog: log,
       round: mergeRounds(localP.round, cloudP.round),
       hard: mergeHard(localP.hard, cloudP.hard),
+      wrong: mergeHard(localP.wrong, cloudP.wrong),
     });
   }
 
@@ -1063,6 +1218,8 @@
     masteredLog = p.masteredLog;
     if (p.round) round = p.round;
     hard = p.hard || {};
+    wrong = p.wrong || {};
+    saveWrong(true);
     pendingMulti.clear();
     saveMastered(true);
     saveRound(true);
@@ -1494,6 +1651,10 @@
       if (data.hard && typeof data.hard === 'object') {
         hard = mergeHard(normalizeHard(data.hard), hard);
         saveHard();
+      }
+      if (data.wrong && typeof data.wrong === 'object') {
+        wrong = mergeHard(normalizeWrong(data.wrong), wrong);
+        saveWrong();
       }
       render();
       setSyncMsg(`Đã nhập ${mastered.size} / ${DATA.total} câu từ file JSON.`, 'ok');

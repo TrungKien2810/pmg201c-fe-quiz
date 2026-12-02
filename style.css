@@ -913,6 +913,10 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
   font-weight: 700;
   color: var(--text-strong);
   margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .nav-legend {
@@ -1009,6 +1013,60 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
   gap: 10px;
   margin-top: 16px;
 }
+
+/* Wrong-answer list + round result */
+.btn-wrong-outline {
+  background: var(--card);
+  color: var(--amber);
+  border-color: var(--amber-border);
+}
+.btn-wrong-outline:hover:not(:disabled) { background: var(--amber-soft); }
+.stat-wrong strong { color: var(--amber); }
+.bank-wrong { color: var(--amber); font-weight: 700; }
+
+.result-card h2 { margin-top: 0; color: var(--text-strong); }
+.result-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0;
+}
+.result-stats > div {
+  flex: 1 1 140px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card-subtle);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+}
+.result-stats strong { font-size: 1.6rem; color: var(--green); }
+.result-stats .is-bad strong { color: var(--red); }
+.result-stats span { font-size: 0.84rem; color: var(--muted); }
+.result-missing { color: var(--amber-text); }
+html[data-theme="dark"] .result-missing { color: var(--amber); }
+.result-actions { justify-content: flex-start; }
+.result-h { margin: 22px 0 8px; font-size: 1rem; color: var(--text-strong); }
+.result-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.result-item {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--red);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  cursor: pointer;
+  display: grid;
+  gap: 4px;
+}
+.result-item:hover { background: var(--hover-bg); }
+.result-num { font-size: 0.8rem; color: var(--muted); }
+.result-ans { font-size: 0.86rem; color: var(--muted); }
+.result-ans .bad { color: var(--red); }
+.result-ans .ok { color: var(--green); }
 
 /* Modals */
 .modal {
@@ -1323,3 +1381,5 @@ html:not([data-theme="dark"]) .option-btn.correct .opt-letter {
 .gist-advanced[open] > summary { margin-bottom: 10px; }
 .gist-advanced .sync-field + .sync-field { margin-top: 10px; }
 .gist-advanced .sync-actions-grid { margin-top: 10px; }
+.result-num .fixed { color: var(--green); font-weight: 700; }
+.result-item:has(.fixed) { border-left-color: var(--green); }
