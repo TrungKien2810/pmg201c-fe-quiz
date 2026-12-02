@@ -15,22 +15,14 @@
   const STORAGE_HARD = 'pmg201c_fe_hard_v1';
   const DEFAULT_GIST_ID = 'f0a2bf56bbab1396141cd49ecdae6d87';
   const PAGES_URL = 'https://trungkien2810.github.io/pmg201c-fe-quiz/';
-  // Page served by the bridge itself (PC or LAN link) -> same origin.
-  // Anywhere else (GitHub Pages, file://) -> the bridge running on this PC.
-  const AI_BRIDGE_PORT = '8765';
-  const AI_API_BASE = window.location.protocol.startsWith('http') && window.location.port === AI_BRIDGE_PORT
-    ? ''
-    : `http://127.0.0.1:${AI_BRIDGE_PORT}`;
   const ROUND_SIZE = 50;
 
   let mastered = new Set(loadJson(STORAGE_MASTERED, []));
   let showImg = loadJson(STORAGE_SHOW_IMG, true);
   let theme = loadJson(STORAGE_THEME, 'dark');
   const AI_MODELS = [
-    ['Gemini 4 Hydrogen (Low)', 'Hydrogen Low (Nhanh)'],
-    ['Gemini 4 Hydrogen (Medium)', 'Hydrogen Medium'],
-    ['Gemini 4 Hydrogen (High)', 'Hydrogen High (Sâu)'],
-    ['Gemini 4 Hydrogen (XHigh)', 'Hydrogen XHigh (Sâu nhất)'],
+    ['gpt-6.2-sol', 'GPT-6.2 Sol'],
+    ['gpt-6.2-astra', 'GPT-6.2 Astra'],
   ];
   let aiModel = loadJson(STORAGE_AI_MODEL, AI_MODELS[0][0]);
   if (!AI_MODELS.some(([v]) => v === aiModel)) aiModel = AI_MODELS[0][0];
@@ -43,7 +35,6 @@
   let hard = loadJson(STORAGE_HARD, {});
   let noteTimer = null;
   let syncBusy = false;
-  let aiOnline = null; // null | boolean
   let aiLoading = false;
   let aiAnswers = {}; // { [key]: { ok: boolean, text: string } }
   // round: { keys: string[], index: number, answers: { [key]: { selected: string[], isCorrect: boolean } } }
@@ -436,12 +427,10 @@
           <div class="ai-header">
             <div class="ai-title">
               ${ICONS.spark}
-              <span>Hỏi AGY AI thêm kiến thức</span>
-              <span id="aiStatusBadge" class="ai-status ${aiOnline === true ? 'online' : aiOnline === false ? 'offline' : ''}">
-                ${aiOnline === true ? 'Đã kết nối AGY' : aiOnline === false ? 'Chưa bật bridge' : 'Đang kiểm tra...'}
-              </span>
+              <span>Hỏi Codex thêm kiến thức</span>
+              <a href="https://trungkien2810.github.io/agent-hub/" target="_blank" rel="noopener">Agent Hub</a>
             </div>
-            <select id="aiModelSelect" class="ai-model-select" title="Chọn model AGY">
+            <select id="aiModelSelect" class="ai-model-select" aria-label="Chọn model Codex" ${aiLoading ? 'disabled' : ''}>
               ${AI_MODELS.map(([v, label]) => `<option value="${v}" ${aiModel === v ? 'selected' : ''}>${label}</option>`).join('')}
             </select>
           </div>
@@ -451,18 +440,9 @@
             <button class="btn-ai-chip" data-ai-preset="Phân biệt rõ khái niệm ở đáp án đúng với các đáp án gây nhiễu còn lại." ${aiLoading ? 'disabled' : ''}>${ICONS.check}<span>Phân biệt đáp án nhiễu</span></button>
           </div>
           <div class="ai-input-row">
-            <input type="text" id="aiPromptInput" class="ai-input" placeholder="Nhập câu hỏi thêm cho AGY AI (vd: Tại sao không chọn B?)..." ${aiLoading ? 'disabled' : ''}>
-            <button id="btnAskAi" class="btn btn-primary" ${aiLoading ? 'disabled' : ''}>${aiLoading ? 'Đang hỏi...' : 'Hỏi AGY'}</button>
+            <input type="text" id="aiPromptInput" class="ai-input" placeholder="Nhập câu hỏi thêm cho Codex (vd: Tại sao không chọn B?)..." ${aiLoading ? 'disabled' : ''}>
+            <button id="btnAskAi" class="btn btn-primary" ${aiLoading ? 'disabled' : ''}>${aiLoading ? 'Đang hỏi...' : 'Hỏi Codex'}</button>
           </div>
-          ${aiOnline === false ? `
-            <div class="ai-offline-hint">
-              <span>Trình duyệt chặn web tự chạy file <code>.bat</code>. Chạy <code>FE_Quiz/install_web_button.bat</code> <strong>1 lần</strong> để bật bằng nút bên cạnh, hoặc mở tay <code>FE_Quiz/start_ai.bat</code>.</span>
-              <div class="ai-offline-actions">
-                <button id="btnLaunchBridge" class="btn btn-secondary btn-sm">${ICONS.bolt}<span>Bật AGY AI</span></button>
-                <button id="btnRetryBridge" class="btn btn-ghost btn-sm">${ICONS.refresh}<span>Kiểm tra lại</span></button>
-              </div>
-            </div>
-          ` : ''}
           ${aiAnswers[key] ? `<div class="ai-response ${aiAnswers[key].ok ? '' : 'error'}">${formatAiText(aiAnswers[key].text)}</div>` : ''}
         </div>
 
@@ -522,42 +502,19 @@
     const aiInput = document.getElementById('aiPromptInput');
     document.getElementById('btnAskAi').onclick = () => {
       const txt = aiInput.value.trim();
-      if (txt) askAgy(q, txt);
+      if (txt) askCodex(q, txt);
     };
     aiInput.onkeydown = e => {
       if (e.key === 'Enter') {
         e.preventDefault();
         const txt = aiInput.value.trim();
-        if (txt) askAgy(q, txt);
+        if (txt) askCodex(q, txt);
       }
     };
     document.querySelectorAll('.btn-ai-chip').forEach(chip => {
-      chip.onclick = () => askAgy(q, chip.dataset.aiPreset);
+      chip.onclick = () => askCodex(q, chip.dataset.aiPreset);
     });
 
-    const btnLaunch = document.getElementById('btnLaunchBridge');
-    if (btnLaunch) {
-      btnLaunch.onclick = () => {
-        window.location.href = 'agybridge://start';
-        let tries = 0;
-        const timer = setInterval(async () => {
-          tries += 1;
-          await checkAiHealth();
-          if (aiOnline || tries >= 8) {
-            clearInterval(timer);
-            if (aiOnline) renderCard();
-          }
-        }, 1000);
-      };
-    }
-
-    const btnRetry = document.getElementById('btnRetryBridge');
-    if (btnRetry) {
-      btnRetry.onclick = async () => {
-        await checkAiHealth();
-        renderCard();
-      };
-    }
   }
 
   function autoGrow(el) {
@@ -754,49 +711,20 @@
     ].join('\n');
   }
 
-  async function checkAiHealth() {
-    try {
-      const res = await fetch(`${AI_API_BASE}/api/health`);
-      aiOnline = res.ok;
-    } catch {
-      aiOnline = false;
-    }
-    const badge = document.getElementById('aiStatusBadge');
-    if (badge) {
-      badge.className = `ai-status ${aiOnline ? 'online' : 'offline'}`;
-      badge.textContent = aiOnline ? 'Đã kết nối AGY' : 'Chưa bật bridge';
-    }
-  }
-
-  async function askAgy(q, promptText) {
+  async function askCodex(q, promptText) {
     if (aiLoading) return;
     aiLoading = true;
-    aiAnswers[q.key] = { ok: true, text: 'Đang gửi câu hỏi tới tài khoản AGY của bạn...' };
+    aiAnswers[q.key] = { ok: true, text: 'Đang chờ Codex trên Agent Hub…' };
     renderCard();
 
     try {
-      const res = await fetch(`${AI_API_BASE}/api/ask`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          context: buildQuestionContext(q),
-          prompt: promptText,
-          model: aiModel,
-        }),
+      if (!window.PMGRemoteCodex) throw new Error('Chưa tải được Agent Hub. Hãy tải lại trang.');
+      const answer = await window.PMGRemoteCodex.ask({
+        context: buildQuestionContext(q), prompt: promptText, model: aiModel,
       });
-      const data = await res.json();
-      if (data.ok) {
-        aiOnline = true;
-        aiAnswers[q.key] = { ok: true, text: data.answer };
-      } else {
-        aiAnswers[q.key] = { ok: false, text: `Lỗi từ AGY: ${data.error || 'Không xác định'}` };
-      }
-    } catch {
-      aiOnline = false;
-      aiAnswers[q.key] = {
-        ok: false,
-        text: 'Không kết nối được AGY AI Bridge (http://127.0.0.1:8765). Hãy chạy file FE_Quiz/start_ai.bat trước nhé!',
-      };
+      aiAnswers[q.key] = { ok: true, text: answer };
+    } catch (error) {
+      aiAnswers[q.key] = { ok: false, text: error.message || 'Chưa kết nối được Agent Hub.' };
     } finally {
       aiLoading = false;
       renderCard();
@@ -1575,7 +1503,6 @@
 
   // Init
   parseSyncHash();
-  checkAiHealth();
   renderAccountUi();
   (async () => {
     const hasLocalRound = round && Array.isArray(round.keys) && round.keys.length > 0;
