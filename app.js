@@ -21,6 +21,8 @@
   let showImg = loadJson(STORAGE_SHOW_IMG, true);
   let theme = loadJson(STORAGE_THEME, 'dark');
   const AI_MODELS = [
+    ['gpt-6-luna', 'GPT-6 Luna (mặc định)'],
+    ['gpt-5.6-luna', 'GPT-5.6 Luna'],
     ['gpt-6.2-sol', 'GPT-6.2 Sol'],
     ['gpt-6.2-astra', 'GPT-6.2 Astra'],
   ];
