@@ -222,6 +222,46 @@
   <script src="questions.js?v=4"></script>
   <script src="firebase-config.js?v=7"></script>
   <script defer src="https://trungkien2810.github.io/agent-hub/study-client.js"></script>
+  <script>
+  /* Sandboxed hosts (claude.ai artifacts) block the external study-client.js above, so keep a
+     self-contained relay with the same popup + MessageChannel protocol. The real Agent Hub page
+     is opened as a popup, which runs outside this page's sandbox and holds the login. */
+  (function () {
+    if (window.PMGRemoteCodex) return
+    var ORIGIN = 'https://trungkien2810.github.io'
+    var RELAY = ORIGIN + '/agent-hub/study.html'
+    window.PMGRemoteCodex = { ask: function (payload) {
+      var popup = window.open(RELAY, '_blank', 'popup,width=590,height=640')
+      if (!popup) return Promise.reject(new Error('Hãy cho phép mở cửa sổ Agent Hub rồi gửi lại.'))
+      return new Promise(function (resolve, reject) {
+        var channel = new MessageChannel()
+        var done = function () {
+          clearInterval(closed); clearTimeout(timeout)
+          window.removeEventListener('message', ready); channel.port1.close()
+        }
+        var ready = function (event) {
+          if (event.origin !== ORIGIN || event.source !== popup || event.data !== 'pmg-study-ready') return
+          window.removeEventListener('message', ready)
+          popup.postMessage({ type: 'pmg-study-request', payload: payload }, ORIGIN, [channel.port2])
+        }
+        window.addEventListener('message', ready)
+        channel.port1.onmessage = function (event) {
+          var data = event.data
+          done()
+          if (data && typeof data.answer === 'string') { popup.close(); resolve(data.answer) }
+          else reject(new Error((data && data.error) || 'Agent Hub chưa trả lời.'))
+        }
+        var closed = setInterval(function () {
+          if (!popup.closed) return
+          done(); reject(new Error('Cửa sổ Agent Hub đã đóng trước khi nhận được câu trả lời.'))
+        }, 750)
+        var timeout = setTimeout(function () {
+          done(); reject(new Error('Đã hết thời gian chờ Agent Hub.'))
+        }, 12 * 60000)
+      })
+    } }
+  })()
+  </script>
   <script src="app.js?v=12"></script>
 </body>
 </html>
