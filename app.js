@@ -72,6 +72,13 @@
   const bankSearch = document.getElementById('bankSearch');
   let bankFilter = 'all';
 
+  // New FUO questions (separate from the 220-question bank)
+  const FUO = window.PMG_FUO || { total: 0, exams: [], questions: [] };
+  const fuoModal = document.getElementById('fuoModal');
+  const fuoList = document.getElementById('fuoList');
+  const fuoSearch = document.getElementById('fuoSearch');
+  const fuoExam = document.getElementById('fuoExam');
+
   const ICONS = {
     star: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
     starFilled: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="fill:currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
@@ -1011,6 +1018,49 @@
     };
   });
   bankSearch.oninput = renderBank;
+
+  function renderFuo() {
+    const qStr = fuoSearch.value.trim().toLowerCase();
+    const exam = fuoExam.value;
+    const filtered = FUO.questions.filter(q => {
+      if (exam !== '*' && q.exam !== exam) return false;
+      if (qStr) {
+        const hay = `${q.key} ${q.exam} ${q.num} ${q.text}`.toLowerCase();
+        if (!hay.includes(qStr)) return false;
+      }
+      return true;
+    });
+    fuoList.innerHTML = filtered.map(q => `
+      <div class="bank-item fuo-item">
+        <a class="fuo-thumb" href="${q.img}" target="_blank" rel="noopener" title="Mở ảnh đề gốc">
+          <img src="${q.img}" alt="${escapeHtml(q.key)}" loading="lazy">
+        </a>
+        <div class="bank-item-main">
+          <div class="bank-item-meta">${escapeHtml(q.exam)} • câu ${q.num} • ${escapeHtml(q.key)}${q.ans.length ? ` • Đáp án in trên ảnh: <strong>${q.ans.join(', ')}</strong>` : ''}${q.near ? ' • <span class="fuo-near">gần trùng câu đã có</span>' : ''}</div>
+          <div class="fuo-text">${escapeHtml(q.text)}</div>
+        </div>
+      </div>
+    `).join('') || '<p class="subtitle">Không tìm thấy câu nào phù hợp.</p>';
+  }
+
+  if (fuoExam) {
+    fuoExam.innerHTML = `<option value="*">Tất cả (${FUO.total})</option>` +
+      FUO.exams.map(e => `<option value="${escapeHtml(e.name)}">${escapeHtml(e.name)} (${e.count})</option>`).join('');
+    fuoExam.onchange = renderFuo;
+  }
+  if (fuoSearch) fuoSearch.oninput = renderFuo;
+  if (fuoList) {
+    document.getElementById('fuoTotal').textContent = FUO.total;
+    document.getElementById('fuoCountTop').textContent = FUO.total;
+    document.getElementById('btnFuo').onclick = () => {
+      renderFuo();
+      fuoModal.classList.remove('hidden');
+    };
+    if (location.hash === '#fuo') {
+      renderFuo();
+      fuoModal.classList.remove('hidden');
+    }
+  }
 
   // Close modals
   document.querySelectorAll('[data-close]').forEach(el => {

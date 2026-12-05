@@ -1259,6 +1259,37 @@ html[data-theme="dark"] .result-missing { color: var(--amber); }
   flex-shrink: 0;
 }
 
+/* New FUO questions (separate bank) */
+.fuo-item {
+  align-items: flex-start;
+}
+.fuo-thumb {
+  flex: 0 0 150px;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #ffffff;
+}
+.fuo-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.fuo-text {
+  font-size: 0.8rem;
+  color: var(--muted);
+  word-break: break-word;
+  white-space: pre-line;
+}
+.fuo-near {
+  color: #b26a00;
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .fuo-thumb { flex-basis: 96px; }
+}
+
 @media (max-width: 960px) {
   .workspace {
     grid-template-columns: 1fr;
